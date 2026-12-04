@@ -7,7 +7,7 @@
 | 3 | Benchmark harness + self-contained HTML report | `bench.py`, `docs/benchmark_report.html` |
 | 4 | Live replay demo (static, vanilla JS) with stop point | `replay.py`, `docs/replay.html` |
 | 5 | SUBMISSION.md (748 words, 8 sections) + template / word-count tests | `SUBMISSION.md`, `tests/test_submission.py` |
-| 6 | Clean-clone check: fresh `git clone` → `docker build` → `docker run`, timed | (reported in the phase summary) |
+| 6 | Clean-clone check: fresh `git clone` → `docker build` (empty cache) → `docker run` = **53.3 s**; in-container pytest 174 passed (after fixing #24) | release procedure |
 
 ## Key numbers
 

@@ -128,10 +128,10 @@ The key is never baked into the image or printed. Live spend is hard-capped at $
 | Re-run the Tier 1 model bake-off | `uv run --with scikit-learn==1.9.1 --with fastembed==0.9.1 python scripts/bakeoff.py --bge` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-**Timing (measured):** clean `docker build` + `docker run` = **48.1 s**, including base-image
-pulls and dependency download (the limit is 3 minutes). The demo itself takes about 13 s.
-The image is 864 MB. The Tier 1 model is committed and sha256-pinned, not trained during
-the build.
+**Timing (measured, clean-clone check):** fresh `git clone` (4.2 s) + `docker build` with an
+empty build cache (28.7 s, including base-image pulls and dependency download) + `docker run`
+(20.5 s) = **53.3 s** (the limit is 3 minutes). In-container `pytest`: 174 passed. The image is
+865 MB. The Tier 1 model is committed and sha256-pinned, not trained during the build.
 
 The default container command is `voiceguard demo`. It:
 
