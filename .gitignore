@@ -10,3 +10,5 @@ notes/
 # secrets
 .env
 artifacts/
+.env.*
+!.env.example

@@ -8,3 +8,5 @@ notes
 .hypothesis
 *.pyc
 artifacts
+.env
+.env.*
