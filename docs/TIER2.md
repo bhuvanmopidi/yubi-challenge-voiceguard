@@ -161,3 +161,75 @@ replays these.
 - The ×3 report set is only partly recorded; uncached calls fall back to mock abstention.
 - The judge is evaluated on the same synthetic templates as everything else; its
   real-world precision depends on taxonomy decisions like the one above.
+
+## 11. Swapping the LLM provider (OpenAI, self-hosted)
+
+Tier 2 depends only on `voiceguard.tier2.backends.JudgeBackend`:
+
+```python
+class JudgeBackend(Protocol):
+    model_id: str                 # part of every cache key and of policy_version
+    price_in_per_mtok: float      # budget ledger
+    price_out_per_mtok: float
+    def complete(self, system: str, user: str) -> BackendReply: ...
+```
+
+`complete` returns `BackendReply(output: JudgeOutput | None, stop_reason, input_tokens,
+output_tokens)`, and raises `BackendTimeout` / `BackendError` on transport failures. The
+prompt, injection defence, redaction, quote verification, cache, budget reservation and
+fail-closed policy all stay in the judge, so they apply to every provider unchanged.
+`test_any_backend_satisfying_the_interface_works` runs the full engine path with a
+non-Anthropic backend.
+
+**OpenAI (sketch):** call the Responses / Chat Completions API with JSON-schema structured
+output generated from `JudgeOutput.model_json_schema()`, validate the text with
+`JudgeOutput.model_validate_json`, map "complete" to `stop_reason="end_turn"`, map the SDK's
+timeout and API errors to `BackendTimeout` / `BackendError`, and set `model_id` and prices
+from the pinned model.
+
+**Self-hosted (vLLM, Ollama, TGI):** the same shape against the server's OpenAI-compatible
+endpoint, using its JSON-schema / guided-decoding option so the output always parses. Set
+prices to 0 (or an amortised GPU cost) so the ledger still bounds token volume. This keeps
+transcripts on-premises, which may matter for DPDP data-residency requirements.
+
+Wire it in with `Engine(tier2=Tier2Judge("live", backend=MyBackend()))`. Because `model_id`
+is part of the cache key, judgements from different providers never mix.
+
+## 12. P5: risk-based routing, QA sampling, cache compliance
+
+**Risk-based routing** (policy pack `tier2_screening`): collections are screened at 95%
+out-of-family calibration recall, KYC / wealth / other at 80%. Per-use-case thresholds come
+from the same calibration scores (`screen_thresholds` in the model manifest).
+
+| | Collections | KYC | Wealth | **Blended** | $ / 1k calls | $ / day @ 100k |
+|---|---|---|---|---|---|---|
+| Calibration projection | 95.9% | 43.2% | 61.9% | 77% | 0.26 | 25.6 |
+| Measured on the evaluation sets | 96.2% | 12.4% | 59.1% | **69%** | **0.20** | **19.9** |
+
+(95% everywhere would be 97% of calls, about $32/day. Mix = generator use-case mix 55/19/26.
+Cost = measured $0.000287 per judgement.)
+
+**Degraded offline mode is reported separately everywhere** (README table A, demo section 5):
+Tier 0+1 only, which is what unseen data gets without an API key.
+
+**PASS sampling audit** (`qa_sampling`, default 1%): a deterministic sample of PASS verdicts
+goes to NEEDS_REVIEW as `SYS.QA_PASS_SAMPLE`. Sample membership is
+`sha256(seed:content-hash) < rate`: reproducible, but unpredictable to an agent.
+- At 1% on 600-call evaluation splits there are only 0–2 samples per split (CI [0, 0.66]),
+  which is useless at this scale and reported as such.
+- **Estimator check at a 25% sample** (pooled splits): degraded mode estimates an FN rate of
+  2.8% [0.8%, 9.7%] against a true 2.1%; with Tier 2, 0.0% [0.0%, 4.9%] against a true 0.3%.
+  The interval covers the truth in both cases.
+- **Production at 1%, 100k calls/day** (16–22% PASS share): 160–220 samples/day. If the true
+  FN rate is 1.5%, the 95% half-width is about ±2 pp after 1 day, ±0.7 pp after 7 days, and
+  ±0.3 pp after 30 days.
+
+**Not a lookup table:** the cache key is a content hash, records carry **no call IDs**
+(migrated and tested), and `test_unseen_calls_never_hit_the_cache` proves fresh content
+always misses. Total recorded: about 4,650 judgements, $1.337.
+
+**Known gap found in P5:** semantic *lexicon* hits auto-FAIL without the LLM. The frozen P2
+pattern `call … manager` fires on the benign "I am forwarding your call to the duty manager"
+(9 false alarms on familiar wording). With Tier 2 available, lexicon hits should be routed
+to the judge like review-band items (docs/ROADMAP.md). Not changed in this phase: the lexicon
+is frozen.

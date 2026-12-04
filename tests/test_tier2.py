@@ -321,3 +321,60 @@ def test_committed_cache_contains_no_identifiers_and_respects_the_cap():
         assert rec["model"] == cfg.MODEL_ID and "text" not in rec and "turns" not in rec
         blob = json.dumps(rec.get("output"))
         assert not re.search(r"\d(?:[ -]?\d){7,}", blob) and not detect_pii(blob)
+
+
+# ------------------------------------------- P5: content-hash cache, not a lookup table
+def test_cache_key_is_content_hash_not_call_id():
+    from voiceguard.tier2.prompt import cache_key as ck
+
+    call = make_call()
+    renamed = call.model_copy(update={"call_id": "a-completely-different-id"})
+    k = lambda c: ck(build_user_message(c, ["THREAT_COERCION"]))  # noqa: E731
+    assert k(call) == k(renamed)  # the id plays no part
+    edited = make_call(agent_text=THREAT.replace("today", "tomorrow"))
+    assert k(call) != k(edited)  # any content change → different key
+
+
+def test_committed_cache_records_carry_no_call_ids():
+    text = DEFAULT_CACHE.read_text(encoding="utf-8")
+    assert '"call_id"' not in text
+
+
+def test_unseen_calls_never_hit_the_cache():
+    """Fresh content (a seed never recorded) must never be answered from the cache."""
+    from voiceguard.synth import generate_split
+    from voiceguard.tier2.config import JUDGED_RULES
+
+    judge = Tier2Judge("offline", cache_path=DEFAULT_CACHE)
+    rule_sets = [[r] for r in JUDGED_RULES] + [list(JUDGED_RULES)]
+    for split in ("test_heldout", "test_adversarial"):
+        for call, _ in generate_split(split, 120, 424242):
+            c = validate_record(call).call
+            for rules in rule_sets:
+                assert judge.cache.get(judge.key_for(c, rules)) is None
+    eng = Engine(tier2=judge)
+    for call, _ in generate_split("test_heldout", 120, 424242):
+        v = eng.audit(validate_record(call).call, "unseen")
+        assert all(a.source != VerdictSource.LLM_CACHE for a in v.adjudications)
+
+
+# ------------------------------------------------- P5: provider-agnostic backend
+def test_any_backend_satisfying_the_interface_works(tmp_path, monkeypatch):
+    from voiceguard.tier2.backends import BackendReply
+
+    class LocalModelBackend:  # e.g. a self-hosted vLLM / Ollama model; no Anthropic SDK
+        model_id = "local-llama-test"
+        price_in_per_mtok = 0.0
+        price_out_per_mtok = 0.0
+
+        def complete(self, system, user):
+            assert "<transcript_json>" in user and system == SYSTEM_PROMPT
+            return BackendReply(decision(), "end_turn", 1000, 200)
+
+    judge = Tier2Judge("live", cache_path=tmp_path / "c.jsonl", backend=LocalModelBackend())
+    v = engine_with_review(judge, monkeypatch).audit(make_call(), "sha")
+    assert v.status == VerdictStatus.FAIL and adj(v).model == "local-llama-test"
+    assert judge.version_tag == "t2.local-llama-test.judge-v1"
+    other = Tier2Judge("offline", cache_path=tmp_path / "c.jsonl")  # default Anthropic id
+    assert other.key_for(make_call(), ["THREAT_COERCION"]) != judge.key_for(
+        make_call(), ["THREAT_COERCION"])  # fmt: skip

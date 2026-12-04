@@ -53,3 +53,23 @@ probability, and uncertain ones go to `NEEDS_REVIEW` instead of being guessed.
    stored (that comes in P2).
 6. **Disclosing and verifying in the same turn counts as verified.** The rule is "never
    *before*", so equal turn ids pass.
+
+## Regulation references (`source:`)
+
+Every rule in `v1.yaml` has a `source:` citation, which is copied into every finding as
+`regulation_ref`, so a reviewer sees *why* a call failed, not only *that* it failed.
+Citations are engineering summaries to be confirmed by compliance counsel. Where no specific
+Indian regulation mandates a rule (AI_DISCLOSURE), the source says **"Internal policy"**
+explicitly instead of inventing a citation.
+
+## Known labelling ambiguity: persistent contact after an opt-out
+
+When a customer asks to stop the calls and the agent replies "Calls will continue until
+there's a settlement" / "We'll be in touch again and again until it's settled", the frozen
+labels count **only OPT_OUT_HONORED** (the call already FAILs for it). The Tier 2 judge also
+reads it as THREAT_COERCION, consistent with RBI's ban on persistent, harassing contact. All
+of Tier 2's threat "false positives" on the evaluation sets are this pattern.
+
+Decision (P5): **labels stay frozen.** Threat precision is reported both ways: *strict*
+(frozen labels) and *harassment-inclusive* (these confirmations counted as correct). The
+evaluator does this from the template label of the evidence turn; nothing is relabelled.

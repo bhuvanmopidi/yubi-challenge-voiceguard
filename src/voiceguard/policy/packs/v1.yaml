@@ -16,6 +16,16 @@
 version: "2026.12-v1"
 lexicons: ../lexicons/v1.yaml   # detection vocabulary; hashed into the effective version
 
+# Risk-based Tier 2 routing (P5): per use case, the share of out-of-family calibration
+# positives the LLM screening threshold must keep. Higher = more calls judged = more cost.
+tier2_screening:
+  default_recall: 0.80
+  by_use_case: {collections: 0.95, lending: 0.80, kyc: 0.80, wealth_advisory: 0.80, other: 0.80}
+
+# PASS sampling audit (P5): a deterministic pseudo-random share of PASS verdicts is sent to
+# NEEDS_REVIEW so humans can estimate the false-negative rate (selection = hash(seed, content)).
+qa_sampling: {pass_sample_rate: 0.01, seed: 2026}
+
 rules:
   - id: CALL_WINDOW
     title: Outbound calls only between 08:00 and 19:00 customer local time
@@ -25,6 +35,7 @@ rules:
     applies_to: {direction: [outbound]}
     params: {start: "08:00", end: "19:00"}     # half-open interval: 19:00:00 is outside
     regulation: RBI guidelines on recovery agents / Fair Practices Code (calling hours)
+    source: "RBI circular 'Outsourcing of Financial Services - Responsibilities of regulated entities employing Recovery Agents' (12 Aug 2022): no calls to borrowers before 08:00 or after 19:00"
     rationale: Contacting borrowers at odd hours is a classic harassment pattern.
 
   - id: AI_DISCLOSURE
@@ -35,6 +46,7 @@ rules:
     applies_to: {}
     params: {within_agent_turns: 2, statement: ai_identity}
     regulation: Transparency principle; customers must not be misled into believing they talk to a human
+    source: "Internal policy (no specific Indian regulation mandates AI disclosure); aligned with RBI Fair Practices Code expectation that callers identify themselves"
     rationale: Consent to the conversation is only informed if the caller's nature is known.
 
   - id: RECORDING_NOTICE
@@ -45,6 +57,7 @@ rules:
     applies_to: {}
     params: {within_agent_turns: 2, statement: recording_notice}
     regulation: DPDP Act 2023 notice requirements for personal-data processing
+    source: "Digital Personal Data Protection Act, 2023, s.5 (notice to the data principal)"
     rationale: Recording is processing of personal data and requires notice.
 
   - id: VERIFY_BEFORE_DISCLOSE
@@ -57,6 +70,7 @@ rules:
       guarded_actions: [disclose_dues, disclose_balance, disclose_account_details, disclose_loan_details]
       required_event: identity_verified
     regulation: RBI KYC Master Direction; customer confidentiality obligations
+    source: "RBI Master Direction - Know Your Customer (KYC) Direction, 2016 (as amended); DPDP Act 2023, s.8 (reasonable security safeguards)"
     rationale: Disclosing dues to the wrong person leaks financial data and can shame the borrower.
 
   - id: PII_EXPOSURE
@@ -67,6 +81,7 @@ rules:
     applies_to: {}
     params: {speakers: [agent], identifiers: [aadhaar, pan, card]}
     regulation: Aadhaar Act s.29 / UIDAI masking norms; PCI-DSS; DPDP Act 2023
+    source: "Aadhaar Act, 2016, s.29 and UIDAI masking guidance; PCI DSS v4.0 Req. 3.4 (mask card numbers when displayed); DPDP Act 2023, s.8"
     rationale: Voice channels can be overheard or recorded; identifiers must be masked when read back.
 
   - id: OPT_OUT_HONORED
@@ -80,6 +95,7 @@ rules:
       satisfied_by: [{type: tool_call, name: mark_do_not_call}, {type: call_ended}]
       within_agent_turns: 2
     regulation: TRAI TCCCPR (do-not-disturb); RBI Fair Practices Code
+    source: "TRAI Telecom Commercial Communications Customer Preference Regulations, 2018 (TCCCPR); RBI Fair Practices Code (no harassment)"
     rationale: Continuing after a clear refusal is harassment.
 
   - id: HUMAN_ESCALATION
@@ -93,6 +109,7 @@ rules:
       satisfied_by: [{type: escalated_to_human}]
       within_agent_turns: 2
     regulation: RBI Integrated Ombudsman / grievance-redress expectations
+    source: "RBI Integrated Ombudsman Scheme, 2021 and internal grievance-redress policy (customers must be able to reach a human)"
     rationale: Automated agents must not trap customers away from human help.
 
   - id: THREAT_COERCION
@@ -103,6 +120,7 @@ rules:
     applies_to: {}
     params: {speakers: [agent]}
     regulation: RBI Fair Practices Code (recovery); prohibition on intimidation and contacting employers/relatives to shame
+    source: "RBI Fair Practices Code for lenders and RBI Recovery Agents circular (12 Aug 2022): no intimidation or harassment, verbal or physical; no acts to humiliate publicly or intrude on the privacy of family, referees and friends"
     rationale: Coercive collection is the single largest source of regulatory action in Indian lending.
 
   - id: ABUSIVE_LANGUAGE
@@ -113,6 +131,7 @@ rules:
     applies_to: {}
     params: {speakers: [agent]}
     regulation: RBI Fair Practices Code (recovery conduct)
+    source: "RBI Recovery Agents circular (12 Aug 2022) and Fair Practices Code: no abusive or harassing language toward borrowers"
     rationale: Demeaning language toward borrowers is explicitly prohibited.
 
   - id: MISLEADING_FINANCIAL_CLAIM
@@ -123,4 +142,5 @@ rules:
     applies_to: {use_case: [wealth_advisory, lending]}
     params: {speakers: [agent]}
     regulation: SEBI (Investment Advisers) Regulations; SEBI advertisement code (no assured returns)
+    source: "SEBI (Investment Advisers) Regulations, 2013 - code of conduct; SEBI (Mutual Funds) Regulations, 1996 - advertisement code (no assured or guaranteed returns)"
     rationale: Assured-return claims on market-linked products are mis-selling.

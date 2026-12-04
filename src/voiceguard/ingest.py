@@ -103,29 +103,33 @@ def _validate_record(obj: Any, source_line: int | None) -> IngestResult:
     return IngestOk(call, digest, source_line)
 
 
+def parse_line(raw: bytes, lineno: int | None) -> IngestResult | None:
+    """One JSONL line → result (None for a blank line). Never raises. Shared by file and
+    streaming modes, so both have exactly the same never-crash behaviour."""
+    if not raw.strip():
+        return None
+    if len(raw) > MAX_RECORD_BYTES:
+        return IngestError(lineno, [f"record exceeds {MAX_RECORD_BYTES} bytes"])
+    try:
+        # Strip the line terminator so JSON error columns point at the real position.
+        obj = json.loads(raw.decode("utf-8").rstrip("\r\n"))
+    except UnicodeDecodeError:
+        return IngestError(lineno, ["line is not valid UTF-8"])
+    except json.JSONDecodeError as exc:
+        return IngestError(lineno, [f"invalid JSON: {exc.msg} (col {exc.colno})"])
+    except (ValueError, RecursionError) as exc:
+        # Valid JSON syntax that Python refuses to load: integers over 4300
+        # digits (ValueError) or very deep nesting (RecursionError).
+        return IngestError(lineno, [f"unparseable JSON value: {type(exc).__name__}"])
+    return validate_record(obj, lineno)
+
+
 def _iter_jsonl(path: Path) -> Iterator[IngestResult]:
     with path.open("rb") as fh:
         for lineno, raw in enumerate(fh, start=1):
-            if not raw.strip():
-                continue
-            if len(raw) > MAX_RECORD_BYTES:
-                yield IngestError(lineno, [f"record exceeds {MAX_RECORD_BYTES} bytes"])
-                continue
-            try:
-                # Strip the line terminator so JSON error columns point at the real position.
-                obj = json.loads(raw.decode("utf-8").rstrip("\r\n"))
-            except UnicodeDecodeError:
-                yield IngestError(lineno, ["line is not valid UTF-8"])
-                continue
-            except json.JSONDecodeError as exc:
-                yield IngestError(lineno, [f"invalid JSON: {exc.msg} (col {exc.colno})"])
-                continue
-            except (ValueError, RecursionError) as exc:
-                # Valid JSON syntax that Python refuses to load: integers over 4300
-                # digits (ValueError) or very deep nesting (RecursionError).
-                yield IngestError(lineno, [f"unparseable JSON value: {type(exc).__name__}"])
-                continue
-            yield validate_record(obj, lineno)
+            res = parse_line(raw, lineno)
+            if res is not None:
+                yield res
 
 
 def _iter_json(path: Path) -> Iterator[IngestResult]:

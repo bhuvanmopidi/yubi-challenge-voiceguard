@@ -81,10 +81,12 @@ def build_user_message(call: Call, rule_ids: list[str]) -> str:
     )
 
 
-def cache_key(user_message: str) -> str:
-    """Identifies one judgement: same model + prompt version + system prompt + data → same key."""
+def cache_key(user_message: str, model_id: str = MODEL_ID) -> str:
+    """Content hash identifying one judgement: model + prompt version + system prompt + the
+    (redacted) transcript data and asked rules. No call id is involved: two calls with the same
+    content share a judgement, and any change to the content gives a different key."""
     h = hashlib.sha256()
-    for part in (MODEL_ID, PROMPT_VERSION, SYSTEM_PROMPT, user_message):
+    for part in (model_id, PROMPT_VERSION, SYSTEM_PROMPT, user_message):
         h.update(part.encode("utf-8"))
         h.update(b"\x1e")
     return h.hexdigest()

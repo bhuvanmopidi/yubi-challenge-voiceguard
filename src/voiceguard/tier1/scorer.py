@@ -93,8 +93,11 @@ class Tier1Scorer:
                 self._cache[h] = {t.turn_id: float(p) for t, p in zip(turns, probs[h], strict=True)}
         return self._cache[head]
 
-    def band(self, head: str, turn_id: int) -> tuple[str, float]:
-        """('confirm' | 'review' | 'clean', calibrated probability) for one turn."""
+    def band(
+        self, head: str, turn_id: int, screen_recall: float | None = None
+    ) -> tuple[str, float]:
+        """('confirm' | 'review' | 'screen' | 'clean', calibrated probability) for one turn.
+        ``screen_recall`` selects the risk-based screening threshold (policy per use case)."""
         p = self._scores(head).get(turn_id, 0.0)
         assert self.clf is not None
-        return self.clf.heads[head].band(p), p
+        return self.clf.heads[head].band(p, screen_recall), p

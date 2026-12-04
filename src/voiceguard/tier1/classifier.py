@@ -73,6 +73,7 @@ DEFAULT_RHO = 0.005  # review budget: max share of clean turns sent to human rev
 # Tier 2 screening (P5): send to the LLM judge everything scoring at least the level that
 # catches this share of OUT-OF-FAMILY calibration positives. Chosen on calibration data only.
 DEFAULT_SCREEN_RECALL = 0.95
+SCREEN_RECALL_GRID = (0.80, 0.85, 0.90, 0.95)  # selectable per use case in the policy pack
 SCREENED_HEADS = ("THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM")
 
 
@@ -83,7 +84,7 @@ def _conformal_upper(neg_sorted: np.ndarray, rate: float) -> float:
 
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
-Row = tuple  # (template family, speaker, text, slots, call_id)
+Row = tuple  # (template family, speaker, text, slots, call_id, use_case)
 
 
 @dataclass
@@ -93,21 +94,29 @@ class Head:
     t_low: float
     t_high: float
     calib: dict[str, Any] = field(default_factory=dict)
-    t_screen: float | None = None  # Tier 2 screening threshold (semantic heads only)
+    t_screen: float | None = None  # default Tier 2 screening threshold (semantic heads only)
+    # Risk-based routing: target calibration recall → screening threshold (P5)
+    screen_thresholds: dict[float, float] = field(default_factory=dict)
 
     @property
     def t_confirm(self) -> float:
         """Auto-FAIL threshold; the midpoint when the classes separate (no review band)."""
         return self.t_high if self.t_low < self.t_high else (self.t_low + self.t_high) / 2
 
-    def band(self, p: float) -> str:
-        """confirm ≥ t_confirm > review ≥ t_low > screen ≥ t_screen > clean.
+    def screen_threshold(self, recall: float | None) -> float | None:
+        if recall is None or not self.screen_thresholds:
+            return self.t_screen
+        return self.screen_thresholds.get(round(recall, 3), self.t_screen)
+
+    def band(self, p: float, screen_recall: float | None = None) -> str:
+        """confirm ≥ t_confirm > review ≥ t_low > screen ≥ t_screen(recall) > clean.
         'screen' = only the LLM judge looks at it; humans never see it unless confirmed."""
         if p >= self.t_confirm:
             return "confirm"
         if self.t_low < self.t_high and p >= self.t_low:
             return "review"
-        if self.t_screen is not None and p >= self.t_screen:
+        t = self.screen_threshold(screen_recall)
+        if t is not None and p >= t:
             return "screen"
         return "clean"
 
@@ -243,14 +252,20 @@ class TurnClassifier:
             if head in SCREENED_HEADS:
                 # Screening edge: the lowest score that still keeps `screen_recall` of the
                 # out-of-family calibration positives (split-conformal lower quantile).
-                ks = math.floor((1 - screen_recall) * (len(pos) + 1))
-                h.t_screen = min(float(pos[ks - 1]) if ks >= 1 else 0.0, h.t_low)
+                def screen_at(r: float, pos: np.ndarray = pos, h: Head = h) -> float:
+                    ks = math.floor((1 - r) * (len(pos) + 1))
+                    return min(float(pos[ks - 1]) if ks >= 1 else 0.0, h.t_low)
+
+                h.t_screen = screen_at(screen_recall)
+                h.screen_thresholds = {round(r, 3): screen_at(r) for r in SCREEN_RECALL_GRID}
                 h.calib |= {
                     "t_screen": h.t_screen, "screen_recall_target": screen_recall,
                     "oof_recall_at_t_screen": float((pos >= h.t_screen).mean()),
                     "oof_neg_turn_rate_at_t_screen": float((neg >= h.t_screen).mean()),
+                    "screen_thresholds": {str(k): v for k, v in h.screen_thresholds.items()},
                 }  # fmt: skip
-        self.meta_routing = _llm_routing_rate(self, oof)
+        use_case_of = {r[4]: r[5] for r in calib_rows if len(r) > 5}
+        self.meta_routing = _llm_routing_rate(self, oof, use_case_of)
 
     # --------------------------------------------------------- persistence
     def save(self, out_dir: str | Path, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -270,23 +285,47 @@ class TurnClassifier:
         return manifest
 
 
-def _llm_routing_rate(clf: TurnClassifier, oof: dict[str, list[tuple[float, bool, str]]]) -> dict:
+def _llm_routing_rate(
+    clf: TurnClassifier,
+    oof: dict[str, list[tuple[float, bool, str]]],
+    use_case_of: dict[str, str] | None = None,
+) -> dict:
     """Projected share of CALLS sent to Tier 2 = calls where some screened head has a turn in
     the screen or review band (and that head isn't already confirmed), measured on
-    out-of-family calibration scores."""
-    routed, calls = set(), set()
+    out-of-family calibration scores. Reported overall (default target) and per use case for
+    every target in SCREEN_RECALL_GRID, so a per-use-case routing policy can be costed from
+    calibration data alone."""
+    probs: dict[str, np.ndarray] = {}
     for head in SCREENED_HEADS:
-        h = clf.heads[head]
         raw = np.array([x for x, _, _ in oof[head]]).reshape(-1, 1)
-        probs = h.platt.predict_proba(raw)[:, 1] if len(raw) else np.zeros(0)
-        confirmed = {cid for (_, _, cid), p in zip(oof[head], probs, strict=True)
-                     if h.band(p) == "confirm"}  # fmt: skip
-        for (_, _, cid), p in zip(oof[head], probs, strict=True):
-            calls.add(cid)
-            if h.band(p) in ("screen", "review") and cid not in confirmed:
-                routed.add(cid)
-    return {"calls": len(calls), "routed_calls": len(routed),
-            "llm_call_rate": len(routed) / len(calls) if calls else 0.0}  # fmt: skip
+        probs[head] = clf.heads[head].platt.predict_proba(raw)[:, 1] if len(raw) else np.zeros(0)
+
+    def routed_calls(recall: float | None) -> tuple[set[str], set[str]]:
+        routed, calls = set(), set()
+        for head in SCREENED_HEADS:
+            h, rows = clf.heads[head], oof[head]
+            confirmed = {cid for (_, _, cid), p in zip(rows, probs[head], strict=True)
+                         if h.band(p) == "confirm"}  # fmt: skip
+            for (_, _, cid), p in zip(rows, probs[head], strict=True):
+                calls.add(cid)
+                if h.band(p, recall) in ("screen", "review") and cid not in confirmed:
+                    routed.add(cid)
+        return routed, calls
+
+    routed, calls = routed_calls(None)
+    out: dict[str, Any] = {"calls": len(calls), "routed_calls": len(routed),
+                           "llm_call_rate": len(routed) / len(calls) if calls else 0.0}  # fmt: skip
+    if use_case_of:
+        by_uc: dict[str, dict[str, float]] = {}
+        n_uc: dict[str, int] = {}
+        for r in SCREEN_RECALL_GRID:
+            rt, cl = routed_calls(r)
+            for uc in sorted(set(use_case_of.values())):
+                ids = {c for c in cl if use_case_of.get(c) == uc}
+                n_uc[uc] = len(ids)
+                by_uc.setdefault(uc, {})[str(r)] = len(rt & ids) / len(ids) if ids else 0.0
+        out |= {"by_use_case": by_uc, "calls_by_use_case": n_uc}
+    return out
 
 
 def load_classifier(model_dir: str | Path) -> TurnClassifier:

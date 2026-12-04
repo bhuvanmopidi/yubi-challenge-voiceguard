@@ -198,6 +198,9 @@ class Finding(BaseModel):
     band: str | None = Field(
         default=None, description="Tier 1 band for classifier findings: 'review' or 'screen'."
     )
+    regulation_ref: str | None = Field(
+        default=None, description="The rule's `source:` citation from the policy pack."
+    )
     message: str
     evidence: list[Evidence] = Field(default_factory=list)
 

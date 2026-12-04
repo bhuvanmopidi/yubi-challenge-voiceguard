@@ -268,3 +268,39 @@ rejected, and the consequences. New entries go at the bottom.
   (estimated input + max_tokens output) before sending and releases it afterwards, so
   concurrent calls can't jointly cross the cap (tested with 10 threads against a budget for 3).
   The first BudgetExceeded stops all further sends.
+
+## ADR-031: Risk-based Tier 2 routing per use case (config, not code)
+
+- `tier2_screening.by_use_case` in the policy pack: collections 0.95, KYC / wealth / other
+  0.80 calibration recall. Each threshold comes from the same out-of-family calibration
+  scores (`screen_thresholds` in the manifest).
+- Result: 69% of calls routed (measured), $0.20 per 1k calls, about $20/day at 100k,
+  vs 97% and about $32/day for 95% everywhere.
+
+## ADR-032: Labels stay frozen; ambiguous cases reported both ways
+
+- The "persistent contact after opt-out" pattern is reported under strict and
+  harassment-inclusive precision. Relabelling after seeing results would be fitting the
+  evaluation to the model.
+
+## ADR-033: Streaming mode = same engine, flushed per call, no broker
+
+- `voiceguard stream` (stdin or `--follow`) reuses `parse_line` and `pipeline._Run`, so
+  streaming and batch produce byte-identical verdicts (tested). It does single-call scoring
+  for latency. A broker consumer would call `audit_stream` with its message iterator.
+
+## ADR-034: Provider-agnostic judge backend
+
+- `JudgeBackend` protocol (`complete(system, user) -> BackendReply`). All safety logic stays in
+  the judge. `model_id` is in the cache key, so providers never share judgements.
+
+## ADR-035: PASS sampling audit, content-seeded
+
+- `sha256(seed:content-hash) < rate`: deterministic and reproducible, yet unpredictable
+  without the seed. Only PASS verdicts are sampled. The false-negative rate is estimated
+  with a Wilson CI, and the estimator was validated against known truth at a 25% sample.
+
+## ADR-036: Regulation reference on every rule and finding
+
+- `source:` is required by the policy schema and copied into `Finding.regulation_ref`.
+  "Internal policy" is stated explicitly where no regulation mandates the rule.

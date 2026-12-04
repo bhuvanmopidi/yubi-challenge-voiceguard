@@ -2,7 +2,7 @@
 
 **Candidate Name:** _TODO_
 **Institution & Roll Identifier:** _TODO: College | Roll Number_
-**GitHub Repository Link:** _TODO_
+**GitHub Repository Link:** https://github.com/bhuvanmopidi/yubi-challenge-voiceguard
 **Target Commit Hash:** _TODO (filled at freeze)_
 
 > Draft skeleton. Sections are filled as phases complete. Strict limit: 800 words.

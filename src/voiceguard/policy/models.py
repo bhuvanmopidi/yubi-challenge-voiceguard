@@ -55,7 +55,25 @@ class Rule(BaseModel):
     applies_to: AppliesTo = Field(default_factory=AppliesTo)
     params: dict[str, Any] = Field(default_factory=dict)
     regulation: str
+    source: str = Field(min_length=3, description="Citable regulation or 'Internal policy'.")
     rationale: str
+
+
+class ScreeningConfig(BaseModel):
+    """Risk-based Tier 2 routing: target calibration recall of the LLM screen per use case."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    default_recall: float = Field(default=0.95, ge=0.5, le=0.999)
+    by_use_case: dict[UseCase, float] = Field(default_factory=dict)
+
+    def recall_for(self, use_case: UseCase) -> float:
+        return self.by_use_case.get(use_case, self.default_recall)
+
+
+class QASampling(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    pass_sample_rate: float = Field(default=0.01, ge=0.0, le=1.0)
+    seed: int = 2026
 
 
 class PolicyPack(BaseModel):
@@ -63,6 +81,8 @@ class PolicyPack(BaseModel):
 
     version: str = Field(min_length=1)
     lexicons: str | None = None  # path relative to the pack file
+    tier2_screening: ScreeningConfig = Field(default_factory=ScreeningConfig)
+    qa_sampling: QASampling = Field(default_factory=QASampling)
     rules: list[Rule] = Field(min_length=1)
     content_sha256: str = ""
     lexicon_data: dict[str, Any] = Field(default_factory=dict)

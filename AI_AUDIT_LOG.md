@@ -30,6 +30,8 @@ summarises the most significant ones.
 | 17 | P4 | low | Unreadable `if True:` scaffolding in a refactor (rewritten) |
 | 18 | P4b | medium | Helper inserted mid-class turned a method into a dead nested function |
 | 19 | P4b | **high** | `load_dotenv()` searched upward and loaded the real key into the test process |
+| 20 | P5 | medium | Audit trail hard-coded the Claude model ID for any judge backend |
+| 21 | P5 | medium | Frozen lexicon misfires on a benign hard negative; lexicon hits bypass Tier 2 |
 
 ---
 
@@ -283,3 +285,25 @@ summarises the most significant ones.
   for the right reason.
 - **Lesson:** Secret loading must be explicit about *where* it reads from. Implicit search
   paths are a security bug waiting to happen.
+
+### #20: The audit trail named the wrong model for non-Anthropic judges (P5)
+- **What was wrong:** After moving Tier 2 behind a provider-agnostic `JudgeBackend`, the
+  engine still wrote the constant `MODEL_ID` ("claude-haiku-5-5") into every `Adjudication`
+  record. With any other backend, the verdicts would have claimed Claude made a judgement it
+  didn't make. That's an audit-trail integrity bug in a compliance system.
+- **How found:** The new interface test (`test_any_backend_satisfying_the_interface_works`)
+  asserted `adjudication.model == "local-llama-test"` and failed.
+- **Fix:** Adjudications use `self.t2.model_id` from the active backend. The constant import
+  was removed from the engine.
+
+### #21: A benign hard negative I wrote trips the lexicon I froze (P5, design finding)
+- **What was wrong:** The frozen P2 threat lexicon pattern
+  `(inform|tell|call|contact|notify) … (… manager …)` treats "call" as a verb. The benign
+  handoff hard negative the AI added in P4, "I am forwarding your **call** to the duty
+  **manager**", matches it, producing 9 confirmed threat false positives on familiar
+  wording. Lexicon hits auto-FAIL without ever reaching the LLM judge, so Tier 2 can't
+  correct them.
+- **How found:** Read-only analysis of `test_id` false positives after recording (P5).
+- **Fix:** Not changed in P5. The lexicon is frozen, and fixing it after seeing results would
+  repeat the tuning-on-test problem. Documented as a known gap with the remedy (route lexicon
+  hits to the judge when available) in docs/ROADMAP.md §7 and TIER2.md §12.

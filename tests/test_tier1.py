@@ -205,3 +205,21 @@ def test_selection_rule_is_the_median_and_ignores_test_scores():
 
     assert select_median({7: 0.65, 11: 0.70, 23: 0.57, 42: 0.63, 101: 0.56}) == 42
     assert select_median({1: 0.5, 2: 0.5, 3: 0.5}) == 2  # ties → order by seed
+
+
+def test_risk_based_screening_thresholds_per_use_case():
+    from voiceguard.policy import load_policy_pack
+    from voiceguard.tier1 import DEFAULT_MODEL_DIR
+    from voiceguard.tier1.classifier import load_classifier
+
+    pack = load_policy_pack()
+    assert pack.tier2_screening.recall_for("collections") == 0.95
+    assert pack.tier2_screening.recall_for("kyc") == 0.80
+    h = load_classifier(DEFAULT_MODEL_DIR).heads["THREAT_COERCION"]
+    t80, t95 = h.screen_threshold(0.80), h.screen_threshold(0.95)
+    assert t95 <= t80  # higher recall target → lower threshold → more calls screened
+    p = (t80 + t95) / 2
+    assert h.band(p, 0.95) == "screen" and h.band(p, 0.80) == "clean"
+    eng = Engine()
+    assert all(m.screening is pack.tier2_screening or m.screening == pack.tier2_screening
+               for m in eng.monitors)  # fmt: skip

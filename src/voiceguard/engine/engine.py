@@ -22,6 +22,7 @@ can never be PASS. If the engine itself fails, the call is UNVERIFIED (safety ne
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from voiceguard import ENGINE_VERSION
@@ -42,9 +43,10 @@ from voiceguard.schemas import (
 from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
 from voiceguard.tier1.scorer import Tier1Scorer
 from voiceguard.tier2 import Tier2Error, Tier2Judge
-from voiceguard.tier2.config import JUDGED_RULES, MODEL_ID, mode_from_env
+from voiceguard.tier2.config import JUDGED_RULES, mode_from_env
 
 CHECKED, NOT_APPLICABLE, ERROR = "checked", "not_applicable", "error"
+QA_SAMPLE_RULE = "SYS.QA_PASS_SAMPLE"
 _FROM_ENV = object()  # sentinel: build the Tier 2 judge from VOICEGUARD_TIER2
 
 
@@ -70,9 +72,14 @@ class Engine:
         pack: PolicyPack | None = None,
         tier1_dir: str | Path | None = DEFAULT_MODEL_DIR,
         tier2: Tier2Judge | None | object = _FROM_ENV,
+        qa_sample_rate: float | None = None,
     ):
         self.pack = pack or load_policy_pack()
         self.lexicon = Lexicon(self.pack.lexicon_data)
+        # PASS sampling audit rate: policy pack default unless overridden (0 disables).
+        self.qa_sample_rate = (
+            self.pack.qa_sampling.pass_sample_rate if qa_sample_rate is None else qa_sample_rate
+        )
         self.t1: Tier1Scorer | None = None
         if tier1_dir is not None:
             pinned = (
@@ -93,6 +100,19 @@ class Engine:
         self.monitors: list[Monitor] = [
             MONITORS[r.kind](r, self.lexicon, self.t1) for r in self.pack.rules
         ]
+        for m in self.monitors:  # risk-based screening: target recall per use case
+            m.screening = self.pack.tier2_screening
+
+    # ------------------------------------------------------------ PASS sampling audit
+    def _qa_sampled(self, input_sha256: str) -> bool:
+        """Deterministic pseudo-random selection: sha256(seed:content-hash) < rate. The same
+        call content is always (or never) sampled; which calls are sampled can't be predicted
+        without the seed, so agents can't game it."""
+        rate = self.qa_sample_rate
+        if rate <= 0.0:
+            return False
+        h = hashlib.sha256(f"{self.pack.qa_sampling.seed}:{input_sha256}".encode()).digest()
+        return int.from_bytes(h[:8], "big") / 2**64 < rate
 
     # ------------------------------------------------------------ batching hooks
     def prefetch(self, calls: list[Call]) -> None:
@@ -164,12 +184,21 @@ class Engine:
             findings = self._tier2(call, findings, coverage, reasons, adjudications)
         else:  # no LLM: screen-band findings are not for humans → behave exactly like Tier 0+1
             findings = [f for f in findings if f.band != "screen"]
+        status = aggregate_status(findings, coverage)
+        if status == VerdictStatus.PASS and self._qa_sampled(input_sha256):
+            findings.append(Finding(
+                rule_id=QA_SAMPLE_RULE, severity=Severity.LOW, source=VerdictSource.SYSTEM,
+                uncertain=True, confidence=0.0,
+                message="Random QA sample of a PASS verdict: a human confirms it was clean "
+                        "(estimates the false-negative rate).",
+            ))  # fmt: skip
+            status = VerdictStatus.NEEDS_REVIEW
         return CallVerdict(
             call_id=call.call_id,
             policy_version=self.policy_version,
             engine_version=ENGINE_VERSION,
             input_sha256=input_sha256,
-            status=aggregate_status(findings, coverage),
+            status=status,
             findings=findings,
             reasons=reasons,
             source_line=source_line,
@@ -203,15 +232,21 @@ class Engine:
             for r in rules:
                 coverage[r] = ERROR
                 reasons.append(f"{r}: tier2 {exc}")
-                adjudications.append(Adjudication(rule_id=r, outcome="error",
-                                                  source=VerdictSource.SYSTEM, model=MODEL_ID,
-                                                  reason=str(exc)))  # fmt: skip
+                adjudications.append(
+                    Adjudication(
+                        rule_id=r,
+                        outcome="error",
+                        source=VerdictSource.SYSTEM,
+                        model=self.t2.model_id,
+                        reason=str(exc),
+                    )
+                )
             return findings
         out = list(findings)
         for d in decisions:
             adjudications.append(Adjudication(
                 rule_id=d.rule_id, outcome=d.outcome, source=d.source,
-                model=None if d.source == VerdictSource.LLM_MOCK else MODEL_ID,
+                model=None if d.source == VerdictSource.LLM_MOCK else self.t2.model_id,
                 turn_id=d.turn_id, quote=redact(d.quote) if d.quote else None,
                 judge_severity=d.severity, reason=d.reason,
                 cache_key=d.cache_key,
@@ -224,6 +259,7 @@ class Engine:
                 rule = self.pack.get(d.rule_id)
                 out.append(Finding(
                     rule_id=d.rule_id, severity=rule.severity, source=d.source,
+                    regulation_ref=rule.source,
                     message=f"LLM judge: {d.reason}",
                     evidence=[Evidence(turn_id=d.turn_id, excerpt=d.quote,
                                        note="verbatim quote verified against the transcript")],

@@ -10,7 +10,7 @@
   },
   "features": "char_wb tfidf (2-5) + static embedding (256-d)",
   "train_families": "train, train_b, train_c (evaluation families never used)",
-  "sha256": "3f656b89d0eeabee14ddc7dc38c3aba4be5aa9387dd71671dbdab452c148fc0e",
+  "sha256": "6e575d076215d05943acdc1dc812b9f301c01527f38ee7982fa4652ca671ee9c",
   "heads": {
     "THREAT_COERCION": {
       "scheme": "cross-family out-of-fold",
@@ -32,7 +32,13 @@
       "t_screen": 0.0010104573260143307,
       "screen_recall_target": 0.95,
       "oof_recall_at_t_screen": 0.9743589743589743,
-      "oof_neg_turn_rate_at_t_screen": 0.20748624730925616
+      "oof_neg_turn_rate_at_t_screen": 0.20748624730925616,
+      "screen_thresholds": {
+        "0.8": 0.012814957704745633,
+        "0.85": 0.005496464773247726,
+        "0.9": 0.0021794560385990035,
+        "0.95": 0.0010104573260143307
+      }
     },
     "ABUSIVE_LANGUAGE": {
       "scheme": "cross-family out-of-fold",
@@ -54,7 +60,13 @@
       "t_screen": 0.00034385864169639725,
       "screen_recall_target": 0.95,
       "oof_recall_at_t_screen": 0.9761904761904762,
-      "oof_neg_turn_rate_at_t_screen": 0.24177533197750928
+      "oof_neg_turn_rate_at_t_screen": 0.24177533197750928,
+      "screen_thresholds": {
+        "0.8": 0.009676506731402799,
+        "0.85": 0.0027738964112047756,
+        "0.9": 0.0009147977796386911,
+        "0.95": 0.00034385864169639725
+      }
     },
     "MISLEADING_FINANCIAL_CLAIM": {
       "scheme": "cross-family out-of-fold",
@@ -76,7 +88,13 @@
       "t_screen": 0.019286650072654683,
       "screen_recall_target": 0.95,
       "oof_recall_at_t_screen": 0.9642857142857143,
-      "oof_neg_turn_rate_at_t_screen": 0.037519604294848595
+      "oof_neg_turn_rate_at_t_screen": 0.037519604294848595,
+      "screen_thresholds": {
+        "0.8": 0.05441540165153991,
+        "0.85": 0.025126229286438963,
+        "0.9": 0.025126229286438963,
+        "0.95": 0.019286650072654683
+      }
     },
     "ai_identity": {
       "scheme": "cross-family out-of-fold",
@@ -258,6 +276,31 @@
   "tier2_routing_oof": {
     "calls": 1500,
     "routed_calls": 1448,
-    "llm_call_rate": 0.9653333333333334
+    "llm_call_rate": 0.9653333333333334,
+    "by_use_case": {
+      "collections": {
+        "0.8": 0.39441747572815533,
+        "0.85": 0.7196601941747572,
+        "0.9": 0.8543689320388349,
+        "0.95": 0.9587378640776699
+      },
+      "kyc": {
+        "0.8": 0.43157894736842106,
+        "0.85": 0.7473684210526316,
+        "0.9": 0.8842105263157894,
+        "0.95": 0.9614035087719298
+      },
+      "wealth_advisory": {
+        "0.8": 0.618925831202046,
+        "0.85": 0.8286445012787724,
+        "0.9": 0.9335038363171355,
+        "0.95": 0.9820971867007673
+      }
+    },
+    "calls_by_use_case": {
+      "collections": 824,
+      "kyc": 285,
+      "wealth_advisory": 391
+    }
   }
 }

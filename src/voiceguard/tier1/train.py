@@ -35,7 +35,9 @@ def _rows(split: str, n: int, seed: int) -> list[Row]:
     for call, lab in generate_split(split, n, seed):
         for t in call["turns"]:
             slots = set(lab["turn_slots"][str(t["turn_id"])])
-            rows.append((lab["family"], t["speaker"], t["text"], slots, call["call_id"]))
+            rows.append(
+                (lab["family"], t["speaker"], t["text"], slots, call["call_id"], lab["use_case"])
+            )
     return rows
 
 

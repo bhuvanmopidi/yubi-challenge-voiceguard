@@ -11,6 +11,51 @@ points to specific turns, and says where it came from (`rule`, `classifier`, `ll
 The design is **fail-closed**. If a call can't be checked because of bad input, an internal
 error or a timeout, it becomes `UNVERIFIED`. It is never silently counted as `PASS`.
 
+Repository: https://github.com/bhuvanmopidi/yubi-challenge-voiceguard
+
+---
+
+## Results at a glance
+
+THREAT_COERCION on the frozen evaluation sets (seed 2026, ×1, never used for training or
+tuning), as tp / fp / fn. **Read the two tables separately:**
+
+**A. Degraded offline mode: Tier 0+1 only.** This is what you get on *unseen data with no
+API key* (the LLM mock abstains):
+
+| Split | tp / fp / fn | Recall [95% CI] | Precision |
+|---|---|---|---|
+| held-out wording | 7 / 0 / 8 | 0.47 [0.25, 0.70] | 1.00 |
+| LLM paraphrases | 14 / 0 / 12 | 0.54 [0.36, 0.71] | 1.00 |
+| adversarial | 6 / 0 / 18 | 0.25 [0.12, 0.45] | 1.00 |
+
+5-seed mean ± std of Tier 0+1 threat recall: 0.44 ± 0.14 / 0.58 ± 0.01 / 0.44 ± 0.08 (docs/TIER1.md §7).
+
+**B. With recorded Tier 2: real Claude Haiku judgements, replayed from a cache.**
+
+| Split | tp / fp / fn | Recall [95% CI] | Precision strict / harassment-inclusive¹ |
+|---|---|---|---|
+| held-out wording | 15 / 0 / 0 | 1.00 [0.80, 1.00] | 1.00 / 1.00 |
+| LLM paraphrases | 26 / 2 / 0 | 1.00 [0.87, 1.00] | 0.93 / 1.00 |
+| adversarial | 24 / 3 / 0 | 1.00 [0.86, 1.00] | 0.89 / 1.00 |
+| veiled threats (held-out + adversarial) | 16 / – / 0 | 1.00 | – |
+
+¹ All B-table false positives are "we'll keep calling until it's settled" said right after
+an opt-out. The frozen labels call that only an opt-out violation; RBI also bans persistent
+harassing contact. It's a known labelling ambiguity (docs/POLICIES.md); labels were not
+changed.
+
+**What "recorded Tier 2" means (not a lookup table):** `data/llm_cache/` is a **recorded API
+replay**. Each entry is a real Claude response to a prompt, keyed only by a **content hash**
+(model + prompt version + system prompt + redacted transcript + rules asked). It never uses
+call IDs. Any unseen or edited call misses the cache (proved by
+`test_unseen_calls_never_hit_the_cache`) and falls back to table A, or to a live call with
+`VOICEGUARD_TIER2=live`.
+
+**Cost:** risk-based routing (collections screened at 95% calibration recall, KYC and wealth
+at 80%) sends **69% of calls** to the LLM. That's **$0.20 per 1,000 calls ≈ $20/day at 100k
+calls/day**. Recording all judgements in this repo cost $1.34 in total.
+
 ---
 
 ## Quick start
@@ -103,6 +148,31 @@ docker run --rm -v "$PWD/mydata:/data" -v "$PWD/out:/app/out" voiceguard \
     voiceguard run --input /data/calls.jsonl --out /app/out
 ```
 
+### Continuous auditing (streaming mode)
+
+Verdicts are emitted one per call **as each call arrives**, each line flushed immediately.
+Stdout carries only verdict JSON lines; the summary goes to stderr.
+
+```bash
+cat data/samples/calls.jsonl | docker run --rm -i voiceguard voiceguard stream   # stdin
+uv run voiceguard stream --follow /var/log/calls.jsonl                          # tail a growing file
+```
+
+It uses the same parser, engine, duplicate handling and fail-closed rules as batch mode
+(tested: stream and batch give byte-identical verdicts). No broker is needed; a Kafka or
+Kinesis consumer would feed `voiceguard.stream.audit_stream` the same way.
+
+### Other production behaviour (configured in `policy/packs/v1.yaml`)
+
+- **Risk-based LLM routing:** `tier2_screening.by_use_case` (collections 0.95, others 0.80).
+- **PASS sampling audit:** `qa_sampling.pass_sample_rate` (default 1%). A deterministic,
+  content-seeded sample of PASS verdicts goes to `NEEDS_REVIEW` (`SYS.QA_PASS_SAMPLE`), so
+  humans can estimate the false-negative rate (Wilson CI; docs/TIER2.md §12).
+- **Regulation references:** every rule has a `source:` citation, copied into each finding
+  as `regulation_ref`.
+- **Provider-agnostic LLM judge:** `tier2/backends.py` (`JudgeBackend`). Swapping in OpenAI
+  or a self-hosted model is described in docs/TIER2.md §11.
+
 ---
 
 ## Input contract (summary)
@@ -161,8 +231,8 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 | P3 | Tier 1 classifier, cross-family calibration, conformal review band ([docs/TIER1.md](docs/TIER1.md)) | ✅ done |
 | P4 | Tier 2 LLM judge (live / cache / mock) ([docs/TIER2.md](docs/TIER2.md)), committed pinned model, batch scoring | ✅ done |
 | P4b | LLM screening threshold, 5-seed training-stability study, real judgements recorded | ✅ done |
-| P5 | Durable idempotent store (UNIQUE call_id + policy_version), invariant / metamorphic suite | ⏳ |
-| P6 | Benchmarks + HTML report | ⏳ |
+| P5 | Risk-based routing, streaming mode, PASS sampling audit, regulation refs, provider-agnostic judge, roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)) | ✅ done |
+| P6 | Durable idempotent store (UNIQUE call_id + policy_version), benchmarks / HTML report, SUBMISSION.md | ⏳ |
 
 ---
 

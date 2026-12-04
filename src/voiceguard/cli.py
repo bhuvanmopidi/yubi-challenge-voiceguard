@@ -107,7 +107,14 @@ def cmd_demo(args: argparse.Namespace) -> int:
         )
         _print_summary(s)
 
-    print("\n== 4. Score against ground truth: recall / precision / review-rate per rule ==")
+    tier2_note = (
+        "Tier 2 = RECORDED real Claude judgements replayed from data/llm_cache (content-hash "
+        "keyed); unseen calls fall back to the degraded mode in section 5"
+        if engine.t2 is not None
+        else "Tier 2 OFF"
+    )
+    print("\n== 4. WITH RECORDED TIER 2 (Tier 0+1+2): recall / precision / review-rate ==")
+    print(f"   {tier2_note}")
     print("   review-rate = share of calls sent to NEEDS_REVIEW for that rule (human workload)")
 
     def score_all(vdir: Path) -> dict:
@@ -132,20 +139,35 @@ def cmd_demo(args: argparse.Namespace) -> int:
         f"  {fmt(metrics[s]['call_level']['recall'])}/{fmt(metrics[s]['call_level']['precision'])}"
         f"/{100 * metrics[s]['call_review_rate']:3.0f}%" for s in TEST_SPLITS))  # fmt: skip
 
-    print("\n== 5. Before (lexicon only, P2) vs after (lexicon + Tier 1): RECALL ==")
+    print("\n== 5. DEGRADED OFFLINE MODE (no API key, unseen data): Tier 0+1 only ==")
+    print("   This is what you get on data never seen before without an API key: the mock")
+    print("   abstains, so screen-band items are dropped and review-band items go to humans.")
+    degraded = Engine(tier1_dir=args.tier1, tier2=None)
+    for split in TEST_SPLITS:
+        audit_file(out / "data" / f"{split}.calls.jsonl",
+                   out / "verdicts_degraded" / f"{split}.jsonl", degraded)  # fmt: skip
+    deg = score_all(out / "verdicts_degraded")
+    print(f"{'rule':28s}{head}")
+    for rule in SOFT_RULES:
+        print(f"{rule:28s}" + "".join(
+            cell(deg[s]["per_rule"][rule], deg[s]["n_labels"]) for s in TEST_SPLITS))  # fmt: skip
+
+    print("\n== 6. Recall by tier: lexicon (P2) > Tier 0+1 (degraded) > with recorded Tier 2 ==")
     base = Engine(tier1_dir=None)
     for split in TEST_SPLITS:
         audit_file(out / "data" / f"{split}.calls.jsonl",
                    out / "verdicts_lexical" / f"{split}.jsonl", base)  # fmt: skip
     before = score_all(out / "verdicts_lexical")
-    print(f"{'rule':28s}" + "".join(f"{s.replace('test_', ''):>19s}" for s in TEST_SPLITS))
+    print(f"{'rule':28s}" + "".join(f"{s.replace('test_', ''):>24s}" for s in TEST_SPLITS))
     for rule in SOFT_RULES:
         print(f"{rule:28s}" + "".join(
-            f"     {fmt(before[s]['per_rule'][rule]['recall'])} -> "
-            f"{fmt(metrics[s]['per_rule'][rule]['recall'])}" for s in TEST_SPLITS))  # fmt: skip
+            f"  {fmt(before[s]['per_rule'][rule]['recall'])}"
+            f">{fmt(deg[s]['per_rule'][rule]['recall'])}"
+            f">{fmt(metrics[s]['per_rule'][rule]['recall'])}" for s in TEST_SPLITS))  # fmt: skip
 
     (out / "metrics.json").write_text(
-        json.dumps({"policy_version": engine.policy_version, "splits": metrics,
+        json.dumps({"policy_version": engine.policy_version,
+                    "with_recorded_tier2": metrics, "degraded_offline_tier01": deg,
                     "baseline_lexical": before}, indent=2),
         encoding="utf-8",
     )  # fmt: skip
@@ -183,6 +205,21 @@ def cmd_train_seeds(args: argparse.Namespace) -> int:
             f"{k}={v['mean']:.3f}±{v['std']:.3f}" for k, v in m.items()))  # fmt: skip
     shipped = "  -> copied to models/tier1; update PINNED_MODEL_SHA256" if args.ship else ""
     print(f"chosen seed (rule: {rep['rule']}): {rep['chosen_seed']}{shipped}")
+    return 0
+
+
+def cmd_stream(args: argparse.Namespace) -> int:
+    from voiceguard.stream import audit_stream, follow, stdin_lines
+
+    engine = Engine(tier1_dir=args.tier1)
+    lines = (
+        follow(Path(args.follow), idle_timeout_s=args.idle_timeout)
+        if args.follow
+        else (stdin_lines())
+    )
+    s = audit_stream(lines, sys.stdout, engine)  # stdout = verdict JSONL only
+    print(f"[voiceguard] stream ended: records={s.records_in} verdicts={s.verdicts_out} "
+          f"{s.status_counts}", file=sys.stderr)  # fmt: skip
     return 0
 
 
@@ -236,6 +273,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="seed:scale list in priority order (2026 = report set, 7 = demo)",
     )
     rec.set_defaults(func=cmd_llm_record)
+
+    st = sub.add_parser("stream", help="continuous audit: JSONL in (stdin or --follow) → verdicts")
+    st.add_argument("--follow", default=None, help="tail this growing JSONL file instead of stdin")
+    st.add_argument("--idle-timeout", type=float, default=None, help="stop after N idle seconds")
+    st.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
+    st.set_defaults(func=cmd_stream)
 
     ts = sub.add_parser("train-seeds", help="5-seed stability study + median-seed selection")
     ts.add_argument("--work", default="out/seeds")

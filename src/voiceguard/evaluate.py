@@ -166,3 +166,110 @@ def compare_tiers(out: Path, seed: int = 2026, scale: float = 3.0) -> dict[str, 
                   f"{fmt(vb['caught_incl_review'])}")  # fmt: skip
         print(f"  LLM adjudications: {b['adjudications']}")
     return report
+
+
+# ------------------------------------------------------------- P5 production report
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float | None, float | None]:
+    if n == 0:
+        return (None, None)
+    p = k / n
+    d = 1 + z * z / n
+    c = p + z * z / (2 * n)
+    r = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
+    return ((c - r) / d, (c + r) / d)
+
+
+AMBIGUOUS_SLOTS = {"push_after_opt_out"}  # persistent contact after an opt-out (see POLICIES.md)
+
+
+def _threat_precision_both_ways(vp: Path, labels: list[dict[str, Any]]) -> dict[str, Any]:
+    """Strict (frozen labels) vs harassment-inclusive: a confirmed THREAT on a turn whose
+    template is 'persistent contact after opt-out' counts as correct under RBI's harassment
+    reading. Labels are NOT changed; this is a second view of the same verdicts."""
+    lab = {x["call_id"]: x for x in labels}
+    tp = fp = amb = 0
+    for v in _load_jsonl(vp):
+        conf = [
+            f for f in v["findings"] if f["rule_id"] == "THREAT_COERCION" and not f["uncertain"]
+        ]
+        if not conf:
+            continue
+        L = lab[v["call_id"]]
+        if "THREAT_COERCION" in L["violations"]:
+            tp += 1
+            continue
+        fp += 1
+        turns = {e["turn_id"] for f in conf for e in f["evidence"] if e.get("turn_id") is not None}
+        if any(set(L["turn_slots"].get(str(t), [])) & AMBIGUOUS_SLOTS for t in turns):
+            amb += 1
+    n = tp + fp
+    return {"tp": tp, "fp": fp, "fp_persistent_contact": amb,
+            "precision_strict": tp / n if n else None,
+            "precision_harassment_inclusive": (tp + amb) / n if n else None}  # fmt: skip
+
+
+def _qa_estimate(vp: Path, labels: list[dict[str, Any]]) -> dict[str, Any]:
+    """FN-rate estimate from the PASS sampling audit vs the truth over ALL PASS verdicts."""
+    lab = {x["call_id"]: x for x in labels}
+    passed, sampled = [], []
+    for v in _load_jsonl(vp):
+        is_sample = any(f["rule_id"] == "SYS.QA_PASS_SAMPLE" for f in v["findings"])
+        if v["status"] == "PASS" or is_sample:
+            passed.append(v["call_id"])
+        if is_sample:
+            sampled.append(v["call_id"])
+    bad = lambda ids: sum(1 for c in ids if lab[c]["violations"])  # noqa: E731
+    k, n = bad(sampled), len(sampled)
+    lo, hi = wilson(k, n)
+    return {"pass_calls": len(passed), "sampled": n, "sampled_with_violation": k,
+            "estimated_fn_rate": k / n if n else None, "wilson_95": [lo, hi],
+            "true_fn_rate_all_pass": bad(passed) / len(passed) if passed else None}  # fmt: skip
+
+
+def production_report(out: Path, seed: int = 2026, scale: float = 1.0) -> dict[str, Any]:
+    from voiceguard.engine import Engine
+    from voiceguard.pipeline import audit_file
+    from voiceguard.synth import write_dataset
+    from voiceguard.tier2 import Tier2Judge
+    from voiceguard.tier2.judge import JudgeCache
+
+    splits = ["test_heldout", "test_paraphrase", "test_adversarial"]
+    write_dataset(out / "data", base_seed=seed, scale=scale, splits=splits)
+    engines = {"degraded_offline": Engine(tier2=None),
+               "with_recorded_tier2": Engine(tier2=Tier2Judge("offline"))}  # fmt: skip
+    cache = JudgeCache(Tier2Judge("offline").cache.path)
+    cost_per_judgement = cache.spent_usd / max(1, len(cache.records))
+    rep: dict[str, Any] = {"seed": seed, "scale": scale, "cost_per_judgement": cost_per_judgement,
+                           "splits": {}, "routing": {}}  # fmt: skip
+    routed_by_uc: dict[str, list[int]] = {}
+    for sp in splits:
+        labels = _load_jsonl(out / "data" / f"{sp}.labels.jsonl")
+        veiled = _veiled_ids(labels)
+        rep["splits"][sp] = {}
+        for tag, eng in engines.items():
+            vp = out / tag / f"{sp}.jsonl"
+            audit_file(out / "data" / f"{sp}.calls.jsonl", vp, eng)
+            s = score(vp, out / "data" / f"{sp}.labels.jsonl", eng.pack.rule_ids)
+            t = s["per_rule"]["THREAT_COERCION"]
+            rep["splits"][sp][tag] = {
+                "threat": {k: t[k] for k in ("tp", "fp", "fn", "recall", "caught_incl_review")}
+                | {"recall_ci": wilson(t["tp"], t["tp"] + t["fn"])}
+                | _threat_precision_both_ways(vp, labels),
+                "veiled": _subgroup_recall(vp, veiled, "THREAT_COERCION"),
+                "call_review_rate": s["call_review_rate"],
+                "qa": _qa_estimate(vp, labels),
+                "sources": _adjudication_counts(vp),
+            }
+            if tag == "with_recorded_tier2":
+                uc = {x["call_id"]: x["use_case"] for x in labels}
+                for v in _load_jsonl(vp):
+                    r = routed_by_uc.setdefault(uc[v["call_id"]], [0, 0])
+                    r[0] += bool(v["adjudications"])
+                    r[1] += 1
+    tot_r = sum(r[0] for r in routed_by_uc.values())
+    tot_n = sum(r[1] for r in routed_by_uc.values())
+    rep["routing"] = {uc: r[0] / r[1] for uc, r in sorted(routed_by_uc.items())} | {
+        "blended": tot_r / tot_n, "usd_per_1k_calls": 1000 * tot_r / tot_n * cost_per_judgement,
+        "usd_per_day_at_100k": 100_000 * tot_r / tot_n * cost_per_judgement}  # fmt: skip
+    (out / "production_report.json").write_text(json.dumps(rep, indent=2), encoding="utf-8")
+    return rep

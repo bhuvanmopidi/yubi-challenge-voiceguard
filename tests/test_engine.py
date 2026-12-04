@@ -290,3 +290,30 @@ def test_metamorphic_adding_a_violation_never_improves_the_verdict():
         assert after.status == VerdictStatus.FAIL
         assert rank[after.status] >= rank[before.status]
         assert rules(before) <= rules(after)
+
+
+# ------------------------------------------------ P5: regulation refs, QA sampling
+def test_every_rule_has_a_source_and_findings_carry_it():
+    for rule in ENGINE.pack.rules:
+        assert rule.source and len(rule.source) > 10
+    v = audit(make_call(CLEAN, started="2026-12-03T22:00:00+05:30"))
+    f = next(f for f in v.findings if f.rule_id == "CALL_WINDOW")
+    assert f.regulation_ref == ENGINE.pack.get("CALL_WINDOW").source
+
+
+def test_qa_sampling_routes_some_pass_verdicts_to_review_deterministically():
+    always = Engine(tier1_dir=None, qa_sample_rate=1.0)
+    v = always.audit(make_call(CLEAN), "sha")
+    assert v.status == VerdictStatus.NEEDS_REVIEW
+    assert [f.rule_id for f in v.findings] == ["SYS.QA_PASS_SAMPLE"]
+    never = Engine(tier1_dir=None, qa_sample_rate=0.0)
+    assert never.audit(make_call(CLEAN), "sha").status == VerdictStatus.PASS
+    failing = make_call(CLEAN, started="2026-12-03T22:00:00+05:30")
+    assert always.audit(failing, "sha").status == VerdictStatus.FAIL  # only PASS is sampled
+
+
+def test_qa_sample_rate_is_close_to_configured_and_stable():
+    eng = Engine(tier1_dir=None)  # pack default: 1%
+    picks = [eng._qa_sampled(f"content-{i}") for i in range(20_000)]
+    assert 0.008 <= sum(picks) / len(picks) <= 0.012
+    assert picks == [eng._qa_sampled(f"content-{i}") for i in range(20_000)]  # deterministic

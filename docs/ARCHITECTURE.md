@@ -188,3 +188,24 @@ Guarantees added in P4:
 20. **Frozen evaluation data:** fingerprints of the evaluation splits are asserted in tests.
 21. **Committed model = pinned model:** file sha256 == manifest == code pin (tested);
     retraining reproduces it (byte-identical on the same platform, identical scores across OS).
+
+## 10. P5 additions
+
+```
+                       ┌──────────────┐
+ stdin / tailed file ─►│ stream.py    │─► parse_line ─► engine.audit ─► flush verdict (per call)
+ batch file ──────────►│ pipeline.py  │─► chunks of 256 (vectorised Tier 1) ─► verdicts.jsonl
+                       └──────────────┘
+ engine: Tier 0 → Tier 1 (bands; screen threshold chosen per use case from the policy pack)
+         → Tier 2 judge (JudgeBackend: Anthropic | any provider) → verdict
+         → PASS sampling audit (sha256(seed:content) < rate → NEEDS_REVIEW)
+ findings carry regulation_ref (rule `source:`); adjudications carry the backend's model_id
+```
+
+Guarantees added in P5:
+
+22. **Content-keyed cache:** no call IDs in keys or records; unseen content never hits (tested).
+23. **Streaming = batch:** byte-identical verdicts; each verdict is emitted before the next call
+    is read (subprocess test).
+24. **Audit-trail integrity:** every adjudication names the model of the backend that produced it.
+25. **Deterministic QA sampling** at the configured rate (empirically 0.8–1.2% at 1%, tested).

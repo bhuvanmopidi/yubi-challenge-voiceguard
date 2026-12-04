@@ -1,18 +1,20 @@
-"""Tier 2: an LLM judge for calls whose Tier 1 score fell in the review band.
+"""Tier 2: an LLM judge for screen/review-band findings, behind a provider-agnostic backend.
 
 Sources (labelled on every adjudication):
-* ``llm_cache``: a REAL judgement recorded earlier, replayed from the committed cache
+* ``llm_cache``: a REAL judgement recorded earlier and replayed from the committed cache.
+  The cache is a recorded API replay keyed ONLY by a content hash (model + prompt version +
+  system prompt + redacted transcript + asked rules). It never stores or uses call ids, so it
+  is not a lookup table of answers: any unseen or edited call misses it (tested).
 * ``llm_live``:  a real API call made during this run (``VOICEGUARD_TIER2=live`` only)
-* ``llm_mock``:  no real judgement available offline → the judge ABSTAINS (the finding stays
-  NEEDS_REVIEW). A mock never confirms or clears anything, so it can't fake accuracy.
+* ``llm_mock``:  no real judgement available offline → the judge ABSTAINS. A mock never
+  confirms or clears anything, so it can't fake accuracy.
 
-Failure policy (fail-closed): timeout, API error, refusal, truncated or schema-invalid output,
-a missing decision, or the budget cap → ``Tier2Error``. The engine marks that rule ``error``
-and the call becomes UNVERIFIED (or FAIL if something else is already confirmed).
+Failure policy (fail-closed): timeout, provider error, refusal, truncated or schema-invalid
+output, a missing decision, or the budget cap → ``Tier2Error``. The engine marks that rule
+``error`` and the call becomes UNVERIFIED (or FAIL if something else is already confirmed).
 
 Budget: the committed cache doubles as the spend ledger. Before every live call the worst
-case (estimated input + ``MAX_TOKENS`` output) is checked against ``BUDGET_CAP_USD`` minus
-everything already recorded. A cached call is never sent to the API again.
+case (estimated input + ``MAX_TOKENS`` output) is atomically RESERVED against the cap.
 """
 
 from __future__ import annotations
@@ -24,37 +26,25 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 from voiceguard.schemas import Call, Speaker, VerdictSource
 from voiceguard.tier2 import config as cfg
-from voiceguard.tier2.prompt import (
-    SYSTEM_PROMPT,
-    build_user_message,
-    cache_key,
-    transcript_payload,
+from voiceguard.tier2.backends import (
+    AnthropicBackend,
+    BackendConfigError,
+    BackendError,
+    BackendTimeout,
+    JudgeBackend,
 )
+from voiceguard.tier2.prompt import SYSTEM_PROMPT, build_user_message, cache_key, transcript_payload
+from voiceguard.tier2.schema import JudgeOutput, RuleDecision, RuleId
 
-RuleId = Literal["THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM"]
-
-
-# ------------------------------------------------------------- structured output
-class RuleDecision(BaseModel):
-    rule_id: RuleId
-    violated: bool
-    turn_index: int
-    quote: str
-    severity: Literal["low", "medium", "high", "critical"]
-    reason: str
+__all__ = ["JudgeOutput", "RuleDecision", "RuleId"]  # re-exported for callers and tests
 
 
-class JudgeOutput(BaseModel):
-    decisions: list[RuleDecision]
-
-
-# ------------------------------------------------------------------- errors etc.
 class Tier2Error(RuntimeError):
     pass
 
@@ -81,8 +71,8 @@ class Decision:
 
 # ------------------------------------------------------------------------ cache
 class JudgeCache:
-    """Append-only JSONL of real judgements. Stores no transcript text: only the key,
-    the (redacted) structured answer, and token usage."""
+    """Append-only JSONL of real judgements, keyed by content hash. Stores no transcript text
+    and no call id: only the key, the (redacted) structured answer, and token usage."""
 
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -99,15 +89,12 @@ class JudgeCache:
 
     def put(self, rec: dict[str, Any]) -> None:
         with self._lock:
-            self._put(rec)
-
-    def _put(self, rec: dict[str, Any]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(json.dumps(rec, sort_keys=True, ensure_ascii=False) + "\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        self.records[rec["key"]] = rec
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8", newline="\n") as fh:
+                fh.write(json.dumps(rec, sort_keys=True, ensure_ascii=False) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            self.records[rec["key"]] = rec
 
     @property
     def spent_usd(self) -> float:
@@ -147,6 +134,7 @@ class Tier2Judge:
         client: Any = None,
         budget_usd: float = cfg.BUDGET_CAP_USD,
         max_live_calls: int | None = None,
+        backend: JudgeBackend | None = None,
     ):
         if mode not in ("offline", "live"):
             raise Tier2ConfigError(f"unsupported Tier 2 mode {mode!r}")
@@ -155,45 +143,39 @@ class Tier2Judge:
         self.budget_usd = budget_usd
         self.max_live_calls = max_live_calls
         self.live_calls = 0
-        self._lock = threading.Lock()  # guards budget reservation + cache writes
+        self._lock = threading.Lock()  # guards budget reservation + counters
         self._reserved = 0.0  # worst-case cost of in-flight calls
-        self._client = client
-        if mode == "live" and client is None:
-            from dotenv import load_dotenv  # .env is optional; never printed or logged
+        self._backend: JudgeBackend | None = backend
+        if self._backend is None and (mode == "live" or client is not None):
+            try:  # default backend: Claude via the Anthropic SDK
+                self._backend = AnthropicBackend(client=client)
+            except BackendConfigError as exc:
+                raise Tier2ConfigError(str(exc)) from exc
 
-            # Explicit path: ONLY ./.env in the working directory. A bare load_dotenv()
-            # searches upward from this module's location and can pick up an unrelated
-            # .env (AI_AUDIT_LOG #19). An existing environment variable always wins.
-            load_dotenv(dotenv_path=Path.cwd() / ".env", override=False)
-            if not os.environ.get("ANTHROPIC_API_KEY"):
-                raise Tier2ConfigError(
-                    "VOICEGUARD_TIER2=live needs ANTHROPIC_API_KEY (environment or .env)"
-                )
+    @property
+    def model_id(self) -> str:
+        return self._backend.model_id if self._backend is not None else cfg.MODEL_ID
 
     @property
     def version_tag(self) -> str:
-        return f"t2.{cfg.MODEL_ID}.{cfg.PROMPT_VERSION}"
+        return f"t2.{self.model_id}.{cfg.PROMPT_VERSION}"
 
-    def _client_or_create(self) -> Any:
-        if self._client is None:
-            import anthropic
-
-            self._client = anthropic.Anthropic(timeout=cfg.TIMEOUT_S, max_retries=cfg.MAX_RETRIES)
-        return self._client
+    def key_for(self, call: Call, rule_ids: list[str]) -> str:
+        return cache_key(build_user_message(call, sorted(set(rule_ids))), self.model_id)
 
     # ------------------------------------------------------------- public API
     def judge(self, call: Call, rule_ids: list[str]) -> list[Decision]:
         """One decision per rule. Raises ``Tier2Error`` (fail-closed) on any failure."""
         rule_ids = sorted(set(rule_ids))
         user = build_user_message(call, rule_ids)
-        key = cache_key(user)
+        key = cache_key(user, self.model_id)
         rec = self.cache.get(key)
         if rec is not None:
             output, source = self._parse(rec["output"]), VerdictSource.LLM_CACHE
         elif self.mode == "live" and (
             self.max_live_calls is None or self.live_calls < self.max_live_calls
         ):
-            output = self._call_api(call, rule_ids, user, key)
+            output = self._call_api(rule_ids, user, key)
             source = VerdictSource.LLM_LIVE
         else:
             return [
@@ -204,14 +186,21 @@ class Tier2Judge:
     # ------------------------------------------------------------- internals
     @staticmethod
     def _parse(data: Any) -> JudgeOutput:
+        if data is None:
+            raise Tier2Error("cached response was unusable")
         try:
             return JudgeOutput.model_validate(data)
         except ValidationError as exc:
             raise Tier2Error(f"invalid judge output: {exc.error_count()} schema error(s)") from exc
 
-    def _call_api(self, call: Call, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
+    def _cost(self, tokens_in: int, tokens_out: int) -> float:
+        b = self._backend
+        assert b is not None
+        return (tokens_in * b.price_in_per_mtok + tokens_out * b.price_out_per_mtok) / 1e6
+
+    def _call_api(self, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
         est_in = (len(SYSTEM_PROMPT) + len(user)) / 3.0  # conservative chars→tokens
-        worst = cfg.cost_usd(int(est_in), cfg.MAX_TOKENS)
+        worst = self._cost(int(est_in), cfg.MAX_TOKENS)
         with self._lock:  # check AND reserve atomically, so parallel calls can't overshoot
             committed = self.cache.spent_usd + self._reserved
             if committed + worst > self.budget_usd:
@@ -221,54 +210,44 @@ class Tier2Judge:
                 )
             self._reserved += worst
         try:
-            return self._send(call, rule_ids, user, key)
+            return self._send(rule_ids, user, key)
         finally:
             with self._lock:
                 self._reserved -= worst
 
-    def _send(self, call: Call, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
-        import anthropic
-
+    def _send(self, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
+        assert self._backend is not None
         t0 = time.perf_counter()
         try:
-            resp = self._client_or_create().messages.parse(
-                model=cfg.MODEL_ID,
-                max_tokens=cfg.MAX_TOKENS,
-                system=SYSTEM_PROMPT,
-                messages=[{"role": "user", "content": user}],
-                output_format=JudgeOutput,
-            )
-        except anthropic.APITimeoutError as exc:
+            reply = self._backend.complete(SYSTEM_PROMPT, user)
+        except BackendTimeout as exc:
             raise Tier2Error("timeout") from exc
-        except anthropic.APIError as exc:  # connection, rate limit, 4xx/5xx after retries
-            raise Tier2Error(f"api error: {type(exc).__name__}") from exc
+        except BackendError as exc:
+            raise Tier2Error(str(exc)) from exc
         with self._lock:
             self.live_calls += 1
-        usage = resp.usage
-        cost = cfg.cost_usd(usage.input_tokens, usage.output_tokens)
-        rec_usage = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
-                     "cost_usd": round(cost, 8)}  # fmt: skip
-        if resp.stop_reason != "end_turn" or resp.parsed_output is None:
-            # Still record the spend (ledger) but never trust the content.
-            self.cache.put({"key": key, "call_id": call.call_id, "rules": rule_ids,
-                            "model": cfg.MODEL_ID, "prompt_version": cfg.PROMPT_VERSION,
-                            "output": None, "stop_reason": resp.stop_reason, "usage": rec_usage,
-                            "latency_s": round(time.perf_counter() - t0, 2)})  # fmt: skip
-            raise Tier2Error(f"unusable response (stop_reason={resp.stop_reason})")
-        output: JudgeOutput = resp.parsed_output
-        self.cache.put({"key": key, "call_id": call.call_id, "rules": rule_ids,
-                        "model": cfg.MODEL_ID, "prompt_version": cfg.PROMPT_VERSION,
-                        "output": output.model_dump(), "stop_reason": resp.stop_reason,
-                        "usage": rec_usage,
-                        "latency_s": round(time.perf_counter() - t0, 2)})  # fmt: skip
-        return output
+        cost = round(self._cost(reply.input_tokens, reply.output_tokens), 8)
+        usage = {"input_tokens": reply.input_tokens, "output_tokens": reply.output_tokens,
+                 "cost_usd": cost}  # fmt: skip
+        usable = reply.stop_reason == "end_turn" and reply.output is not None
+        # Content-keyed record: no call id, no transcript text. Unusable replies are still
+        # charged to the ledger, but their content is never trusted.
+        self.cache.put({
+            "key": key, "rules": rule_ids, "model": self.model_id,
+            "prompt_version": cfg.PROMPT_VERSION,
+            "output": reply.output.model_dump() if usable and reply.output else None,
+            "stop_reason": reply.stop_reason, "usage": usage,
+            "latency_s": round(time.perf_counter() - t0, 2),
+        })  # fmt: skip
+        if not usable:
+            raise Tier2Error(f"unusable response (stop_reason={reply.stop_reason})")
+        assert reply.output is not None
+        return reply.output
 
     def _validate(
-        self, call: Call, rule_ids: list[str], output: JudgeOutput | None, source: VerdictSource,
+        self, call: Call, rule_ids: list[str], output: JudgeOutput, source: VerdictSource,
         key: str,
     ) -> list[Decision]:  # fmt: skip
-        if output is None:
-            raise Tier2Error("cached response was unusable")
         by_rule: dict[str, RuleDecision] = {}
         for d in output.decisions:
             if d.rule_id in rule_ids and d.rule_id not in by_rule:
@@ -286,16 +265,8 @@ class Tier2Judge:
             turn = texts.get(d.turn_index)
             ok = (turn is not None and turn["speaker"] == Speaker.AGENT.value
                   and quote_is_verbatim(d.quote, str(turn["text"])))  # fmt: skip
+            outcome = "confirmed" if ok else "rejected_quote"
             decisions.append(
-                Decision(
-                    r,
-                    "confirmed" if ok else "rejected_quote",
-                    source,
-                    d.turn_index,
-                    d.quote,
-                    d.severity,
-                    d.reason,
-                    key,
-                )  # fmt: skip
+                Decision(r, outcome, source, d.turn_index, d.quote, d.severity, d.reason, key)
             )
         return decisions

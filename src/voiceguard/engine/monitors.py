@@ -59,6 +59,7 @@ def _finding(rule: Rule, message: str, evidence: list[Evidence], **kw: Any) -> F
         source=kw.pop("source", VerdictSource.RULE),
         message=message,
         evidence=evidence,
+        regulation_ref=rule.source,
         **kw,
     )
 
@@ -72,6 +73,7 @@ class Monitor:
     def __init__(self, rule: Rule, lexicon: Lexicon, t1: Tier1Scorer | None = None):
         self.rule, self.lex, self.p = rule, lexicon, rule.params
         self.t1 = t1  # None = lexical-only mode (used for the "before" baseline)
+        self.screening: Any = None  # risk-based Tier 2 screening config (set by the engine)
 
     def detected(self, head: str, patterns: Any, turn: Turn) -> bool:
         """Lexicon match OR confident classifier score (statements and triggers)."""
@@ -253,7 +255,8 @@ class SemanticMonitor(Monitor):
                 continue
             if self.t1 is None:
                 continue
-            band, p = self.t1.band(self.rule.id, t.turn_id)
+            recall = self.screening.recall_for(call.metadata.use_case) if self.screening else None
+            band, p = self.t1.band(self.rule.id, t.turn_id, recall)
             if band == "confirm":
                 msg = f"Classifier: calibrated p={p:.2f} in confirm band."
                 ev = [_turn_ev(call, t.turn_id)]
