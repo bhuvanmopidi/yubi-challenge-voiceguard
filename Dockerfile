@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # VoiceGuard production image.
 # Base images are pinned by digest so the build is reproducible byte-for-byte.
 FROM ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 AS uv
@@ -29,8 +28,8 @@ COPY tests ./tests
 COPY docs ./docs
 RUN uv sync --frozen
 
-# Run as an unprivileged user.
-RUN useradd --create-home --uid 10001 app && mkdir -p /app/out && chown -R app:app /app/out
-USER app
+# Runs as the image's default user so bind-mounted ./out is writable on every host
+# (a fixed non-root UID cannot write to a root-owned host directory on Linux).
+RUN mkdir -p /app/out
 
 CMD ["voiceguard", "run", "--input", "data/samples/calls.jsonl", "--out", "out"]

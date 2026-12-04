@@ -15,6 +15,7 @@ summarises the most significant ones.
 | 2 | P0 | **high** | "Never-crash" ingest crashed on valid-but-hostile JSON |
 | 3 | P0 | low | JSON error column was always reported as `col 1` |
 | 4 | P0 | low | A shell `sed` edit produced a syntax error |
+| 5 | P0 | **high** | Non-root container user could not write the `./out` bind mount on Linux |
 
 ---
 
@@ -65,3 +66,16 @@ summarises the most significant ones.
 - **How found:** The next CLI run failed on import.
 - **Fix:** Re-applied the change with an exact-match file edit. Process rule from now on:
   multi-character escapes are edited with the editor tool, not with `sed`.
+
+### #5: Non-root container user broke the `./out` bind mount on Linux (P0, found at start of P1)
+- **What was wrong:** The AI hardened the Dockerfile with `USER app` (UID 10001). On a Linux
+  host, `docker run -v "$(pwd)/out:/app/out"` creates a missing `out/` owned by root, and UID
+  10001 can't write to it. The pipeline would fail with "permission denied" exactly when the
+  graders ran the one-command routine. Docker Desktop (Windows/macOS) hides this because it
+  remaps file ownership, so it wouldn't show up when testing on the developer's machine.
+- **How found:** Reviewing the documented `docker run` commands while adding the no-`make`
+  fallback.
+- **Fix:** Removed the custom user (the candidate's direction: keep the Dockerfile simple and
+  standard). The trade-off is a small loss of container hardening, in exchange for the
+  one-command run working on every host. In production we'd use a writable named volume or
+  `--user $(id -u):$(id -g)` instead.

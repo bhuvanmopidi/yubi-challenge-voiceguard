@@ -15,12 +15,40 @@ error or a timeout, it becomes `UNVERIFIED`. It is never silently counted as `PA
 
 ## Quick start
 
+**Only Docker is required.** `make` and Python are optional.
+
 | Goal | Command |
 |---|---|
-| **Build and run end to end (Docker, one command)** | `make run` |
-| Same thing without `make` | `docker build -t voiceguard . && docker run --rm -v "$PWD/out:/app/out" voiceguard` |
+| **Build and run end to end (one command)** | `make run` |
 | Run the test suite in Docker | `make test-docker` |
-| Run locally without Docker (needs [uv](https://docs.astral.sh/uv/)) | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
+
+### Without `make`: plain Docker (same result)
+
+Linux / macOS / Git Bash:
+
+```bash
+docker build -t voiceguard . && docker run --rm -v "$(pwd)/out:/app/out" voiceguard
+```
+
+Windows PowerShell:
+
+```powershell
+docker build -t voiceguard . ; if ($?) { docker run --rm -v "${PWD}/out:/app/out" voiceguard }
+```
+
+Windows cmd.exe:
+
+```bat
+docker build -t voiceguard . && docker run --rm -v "%cd%/out:/app/out" voiceguard
+```
+
+Tests inside the container: `docker build -t voiceguard . && docker run --rm voiceguard pytest`
+
+### Optional: local development (needs [uv](https://docs.astral.sh/uv/))
+
+| Goal | Command |
+|---|---|
+| Run locally without Docker | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
