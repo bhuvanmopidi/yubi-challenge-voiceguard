@@ -30,9 +30,9 @@ COPY docs ./docs
 COPY models ./models
 RUN uv sync --frozen
 
-# 3) Build the Tier 1 classifier from seeded synthetic TRAIN data (no download; the
-#    embedding model is vendored and sha256-checked). Weights = f(code, seed): reproducible.
-RUN voiceguard train --out artifacts/tier1 --seed 7
+# The Tier 1 classifier is COMMITTED (models/tier1, sha256-pinned in code) and is not
+# retrained here: the build stays fast and deterministic. `make train` reproduces it.
+# No API key is ever baked in: live Tier 2 is opt-in at run time via `--env-file .env`.
 
 # Runs as the image's default user so bind-mounted ./out is writable on every host
 # (a fixed non-root UID cannot write to a root-owned host directory on Linux).

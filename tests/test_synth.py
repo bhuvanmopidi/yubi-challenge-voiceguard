@@ -179,6 +179,26 @@ def test_split_family_isolation():
     assert {lab["family"] for _, lab in SMALL["train"]} == set(TRAIN_FAMILIES)
 
 
+# ------------------------------------------------------- frozen evaluation sets
+FROZEN_EVAL_FINGERPRINTS = {  # sha256[:16] of the first 300 calls at seed 2026
+    "test_heldout": "9829a42fe9d9ee4b",
+    "test_paraphrase": "c82b794ff9edef85",
+    "test_adversarial": "2e68d552fde8e22b",
+}
+
+
+@pytest.mark.parametrize("split", sorted(FROZEN_EVAL_FINGERPRINTS))
+def test_evaluation_splits_are_frozen(split):
+    """Changing train-side templates or generator internals must never alter evaluation data.
+    (If this fails, an evaluation set changed: all reported numbers would be invalid.)"""
+    import hashlib
+    import json
+
+    calls = [c for c, _ in generate_split(split, 300, 2026)]
+    digest = hashlib.sha256(json.dumps(calls, sort_keys=True).encode()).hexdigest()[:16]
+    assert digest == FROZEN_EVAL_FINGERPRINTS[split]
+
+
 # ------------------------------------------------------------------ determinism
 def test_generation_is_deterministic():
     assert generate_split("test_adversarial", 20, 5) == generate_split("test_adversarial", 20, 5)

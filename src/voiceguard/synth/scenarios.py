@@ -63,8 +63,9 @@ class Scenario:
 
     def say(self, slot: str) -> str:
         """Render a template and remember its slot for the next turn's training label."""
-        self.b.pending_slots.append(slot)
-        return self.bank.render(slot, self.rng, self.ctx)
+        idx, text = self.bank.pick(slot, self.rng, self.ctx)
+        self.b.pending_slots.append(f"{slot}#{idx}")
+        return text
 
     def chance(self, p: float) -> bool:
         return self.rng.random() < p

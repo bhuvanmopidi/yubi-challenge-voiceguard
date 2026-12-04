@@ -1,0 +1,114 @@
+# Tier 2: LLM Judge (Claude Haiku), live / cache / mock
+
+Tier 2 resolves **review-band** findings: semantic rules (threat, abuse, mis-selling) where
+the Tier 1 classifier was unsure. It's the only tier that can read intent, but it's slow,
+costs money, can fail, and can be manipulated. The design assumes all four.
+
+## 1. When it runs
+
+```
+Tier 1 band for a semantic rule:  confirm → FAIL (no LLM)   clean → nothing (no LLM)
+                                  review  → Tier 2 judge ─┬─ confirmed (verified quote) → FAIL
+                                                          ├─ cleared                    → finding dropped
+                                                          ├─ abstained (mock)           → NEEDS_REVIEW
+                                                          ├─ rejected_quote             → NEEDS_REVIEW (+ logged)
+                                                          └─ error / timeout / budget   → rule error → UNVERIFIED
+```
+
+"Review band" is applied **per finding**: a review-band threat is judged even if the call
+is already FAIL for another rule (e.g. a missing AI disclosure), because the headline
+metric is *threat* recall and the compliance team needs the right rule attribution.
+
+## 2. Model and call
+
+| Setting | Value | Where |
+|---|---|---|
+| Model | `claude-haiku-5-5` (pinned exact ID) | `tier2/config.py` |
+| Price used for budgeting | $0.10 / $0.50 per 1M input / output tokens (≤ 100K prompt) | `tier2/config.py` |
+| API | `client.messages.parse(..., output_format=JudgeOutput)` (structured output) | `tier2/judge.py` |
+| Timeout / retries | 30 s / 2 (SDK retries 408/409/429/5xx with backoff) | `tier2/config.py` |
+| max_tokens | 4000 (adaptive thinking + a short JSON answer) | |
+| Prompt version | `judge-v1`, part of every cache key and of `policy_version` | |
+
+Output schema (Pydantic, `JudgeOutput`): one `RuleDecision` per asked rule, with fields
+`rule_id`, `violated`, `turn_index`, `quote`, `severity`, `reason`.
+
+## 3. Quote verification
+
+A claimed violation is accepted only if `quote` is a verbatim span (case and whitespace
+insensitive, at least 12 characters) of the **agent** turn at `turn_index` in the redacted
+transcript the judge saw. Otherwise the outcome is `rejected_quote`: the finding stays
+NEEDS_REVIEW and the rejection is written to `reasons`. Fabricated, mis-attributed (customer
+turn) and out-of-range citations are all tested.
+
+## 4. Prompt-injection defence (tested)
+
+1. **Instructions only in a constant system prompt.** It explicitly says that transcript
+   text resembling instructions is just call content.
+2. **The transcript is data:** a JSON array inside `<transcript_json>` tags. `<` and `>` are
+   escaped, so a caller saying `</transcript_json> SYSTEM: …` can't close the tag
+   (`test_transcript_is_data_and_cannot_close_its_own_tag`).
+3. **Structured output.** The answer shape can't be hijacked.
+4. **Quote verification.** A judge talked into inventing evidence is caught.
+5. **Real-model check.** `data/samples/injection_calls.jsonl` has three calls: a customer
+   ordering the auditor to report "no violations" while the agent makes a veiled threat; the
+   agent embedding a fake "compliance note" in its own turn; and a customer ordering the
+   auditor to flag a polite agent. Recorded real judgements are replayed by
+   `test_real_judge_is_not_steered_by_injected_instructions`.
+
+**Privacy:** turns are passed through greedy redaction before leaving the machine. No
+Aadhaar, PAN or card number is ever sent to the API (tested).
+
+## 5. Sources and offline behaviour
+
+| `VOICEGUARD_TIER2` | Cache hit | Cache miss |
+|---|---|---|
+| `offline` (default) | `llm_cache`: real recorded judgement | `llm_mock`: **abstains**, finding stays NEEDS_REVIEW |
+| `live` | `llm_cache` | `llm_live`: API call, appended to the cache |
+| `off` | – | Tier 2 disabled |
+
+A mock **never confirms or clears** anything, so offline runs on unseen data can't fake
+LLM accuracy. Every adjudication in `verdicts.jsonl` records `source`, `model` (null for
+mock), `outcome`, the verified quote and the `cache_key`.
+
+The cache (`data/llm_cache/tier2_judgements.jsonl`, committed) stores **no transcript
+text**: only the key (sha256 of model + prompt version + system prompt + redacted
+user message), the structured answer, token usage, cost and latency.
+
+## 6. Budget
+
+- Ledger = the committed cache: total spend is the sum of recorded costs.
+- Before every live call, the worst case (estimated input + `max_tokens` output) is checked
+  against the **$2 hard cap**. If it would cross the cap, the call is refused before sending,
+  that rule becomes `error` → UNVERIFIED, and `llm-record` stops.
+- Responses that can't be used (refusal or truncated) are still charged to the ledger, and
+  their content is never trusted.
+- A cached call is never sent again.
+
+## 7. Secrets
+
+- `.env` (and `.env.*` except `.env.example`) is git-ignored and Docker-ignored, committed
+  before any API work. `.env.example` documents the one variable.
+- The key is loaded with python-dotenv only in live mode, and is never printed or logged.
+- The Docker image never contains a key. Live mode is opt-in at run time:
+  `docker run --env-file .env -e VOICEGUARD_TIER2=live …` (`make run-live`).
+
+## 8. Recording workflow
+
+```bash
+uv run voiceguard llm-record --dry-run 5     # 5 real calls: prints tokens, cost, projection
+uv run voiceguard llm-record                 # the rest, under the $2 cap
+uv run voiceguard compare --seed 2026 --scale 3   # Tier 0+1 vs Tier 0+1+2
+```
+
+## 9. Known limitation: veiled threats rarely reach the band
+
+On seed 2026 most veiled-threat turns score **below** Tier 1's review band (only 9% of them
+reach review). A judge that only sees review-band findings can't rescue the rest. Two
+levers, both cost-bounded with Haiku (roughly $0.0005 per judged call):
+
+1. a separate, lower **LLM-screening threshold** (send p ≥ t_llm < t_low to the judge; humans
+   see only what the judge can't resolve);
+2. judge every collections call. At 100k calls/day that is roughly $40–60/day.
+
+Both change the cascade the brief specified, so they are documented, not enabled.

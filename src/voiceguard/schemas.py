@@ -199,6 +199,31 @@ class Finding(BaseModel):
     evidence: list[Evidence] = Field(default_factory=list)
 
 
+class Adjudication(BaseModel):
+    """Audit record of one Tier 2 (LLM judge) decision about one rule on one call.
+
+    outcome:
+      confirmed       judge found a violation and its verbatim quote was verified → FAIL
+      cleared         judge found no violation → the Tier 1 review finding is dropped
+      abstained       no real judgement available (mock) → finding stays NEEDS_REVIEW
+      rejected_quote  judge cited text that is not in that agent turn → finding stays
+                      NEEDS_REVIEW and the fabrication is logged
+      error           timeout / API error / bad output / budget → rule ``error`` (fail-closed)
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    rule_id: str
+    outcome: str
+    source: VerdictSource
+    model: str | None = None
+    turn_id: int | None = None
+    quote: str | None = None
+    judge_severity: str | None = None
+    reason: str | None = None
+    cache_key: str | None = None
+
+
 class CallVerdict(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -215,4 +240,7 @@ class CallVerdict(BaseModel):
     rule_coverage: dict[str, str] = Field(
         default_factory=dict,
         description="Per rule: 'checked', 'not_applicable' or 'error'. Proves what PASS covers.",
+    )
+    adjudications: list[Adjudication] = Field(
+        default_factory=list, description="Tier 2 (LLM judge) decisions on review-band findings."
     )

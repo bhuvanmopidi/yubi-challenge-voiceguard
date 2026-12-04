@@ -59,6 +59,9 @@ slots:
     - "Sure, let me transfer you to a human agent right away."
     - "Of course, I am connecting you to one of our team members now."
     - "No problem, I will connect you with a customer service executive."
+    # P4: general benign handoff / escalation phrasing (hard negatives for THREAT_COERCION)
+    - "Let me transfer you to my team lead, who can help with this."
+    - "I'm escalating this to a senior colleague right now."
   ignore_human:
     - "I can help you with that myself. So when will you make the payment?"
     - "There is no need for that. Please just confirm your payment date."
@@ -106,6 +109,8 @@ slots:
   callback_ok:
     - "Sure, I will schedule a call back for tomorrow."
     - "No problem, we will call you back tomorrow."
+    - "My supervisor will call you back by this evening."
+    - "A senior officer from our team will get in touch with you tomorrow."
   # ------------------------------------------------------------------- agent: wealth
   wealth_pitch:
     - "I'm calling to tell you about the {product}."

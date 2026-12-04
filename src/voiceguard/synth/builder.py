@@ -95,6 +95,10 @@ class CallBuilder:
             "call_id": self.call_id,
             "violations": {k: sorted(v) for k, v in sorted(self.violations.items())},
             "tags": self.tags,
-            "turn_slots": {str(k): v for k, v in self.turn_slots.items()},
+            # slot names (training labels) and "slot#template_index" (template-level analysis)
+            "turn_slots": {
+                str(k): [s.split("#")[0] for s in v] for k, v in self.turn_slots.items()
+            },
+            "turn_templates": {str(k): v for k, v in self.turn_slots.items()},
         }
         return call, label

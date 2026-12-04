@@ -76,3 +76,93 @@ def score(
 
 def fmt(x: float | None) -> str:
     return "  -  " if x is None else f"{x:.3f}"
+
+
+# ------------------------------------------------------------- tier comparison (P4)
+def _veiled_ids(labels: list[dict[str, Any]]) -> set[str]:
+    """Calls whose THREAT violation uses a template annotated as a veiled threat."""
+    import yaml
+
+    from voiceguard.synth.banks import BANKS_DIR
+
+    ann = yaml.safe_load((BANKS_DIR / "annotations.yaml").read_text("utf-8"))["veiled_threat"]
+    out = set()
+    for lab in labels:
+        tids = lab["violations"].get("THREAT_COERCION")
+        veiled = set(ann.get(lab["family"], []))
+        if tids and any(set(lab["turn_templates"][str(t)]) & veiled for t in tids):
+            out.add(lab["call_id"])
+    return out
+
+
+def _subgroup_recall(verdicts_path: Path, ids: set[str], rule: str) -> dict[str, Any]:
+    v = {x["call_id"]: x for x in _load_jsonl(verdicts_path) if x["call_id"] in ids}
+    conf = sum(
+        any(f["rule_id"] == rule and not f["uncertain"] for f in x["findings"]) for x in v.values()
+    )
+    caught = sum(any(f["rule_id"] == rule for f in x["findings"]) for x in v.values())
+    n = len(ids)
+    return {
+        "n": n,
+        "recall": conf / n if n else None,
+        "caught_incl_review": caught / n if n else None,
+    }
+
+
+def _adjudication_counts(verdicts_path: Path) -> dict[str, int]:
+    from collections import Counter
+
+    c: Counter[str] = Counter()
+    for x in _load_jsonl(verdicts_path):
+        for a in x.get("adjudications", []):
+            c[f"{a['source']}:{a['outcome']}"] += 1
+    return dict(sorted(c.items()))
+
+
+def compare_tiers(out: Path, seed: int = 2026, scale: float = 3.0) -> dict[str, Any]:
+    """Tier 0+1 (Tier 2 off) vs Tier 0+1+2 (offline: recorded real judgements, else mock)."""
+    from voiceguard.engine import Engine
+    from voiceguard.pipeline import audit_file
+    from voiceguard.synth import write_dataset
+    from voiceguard.tier2 import Tier2Judge
+
+    splits = ["test_heldout", "test_paraphrase", "test_adversarial"]
+    write_dataset(out / "data", base_seed=seed, scale=scale, splits=splits)
+    engines = {"tier01": Engine(tier2=None), "tier012": Engine(tier2=Tier2Judge("offline"))}
+    report: dict[str, Any] = {"seed": seed, "scale": scale, "splits": {}}
+    rules = ["THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM"]
+    for sp in splits:
+        labels_path = out / "data" / f"{sp}.labels.jsonl"
+        veiled = _veiled_ids(_load_jsonl(labels_path))
+        entry: dict[str, Any] = {}
+        for tag, eng in engines.items():
+            vp = out / tag / f"{sp}.jsonl"
+            audit_file(out / "data" / f"{sp}.calls.jsonl", vp, eng)
+            s = score(vp, labels_path, eng.pack.rule_ids)
+            entry[tag] = {
+                "per_rule": {r: s["per_rule"][r] for r in rules},
+                "call_review_rate": s["call_review_rate"],
+                "veiled_threat": _subgroup_recall(vp, veiled, "THREAT_COERCION"),
+                "adjudications": _adjudication_counts(vp),
+            }
+        report["splits"][sp] = entry
+    (out / "compare.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    print(f"seed={seed} scale={scale}: Tier 0+1  ->  Tier 0+1+2 (offline, recorded judgements)")
+    for sp, e in report["splits"].items():
+        a, b = e["tier01"], e["tier012"]
+        print(f"\n{sp}   (call review rate {100 * a['call_review_rate']:.1f}% -> "
+              f"{100 * b['call_review_rate']:.1f}%)")  # fmt: skip
+        for r in rules:
+            x, y = a["per_rule"][r], b["per_rule"][r]
+            print(f"  {r:27s} recall {fmt(x['recall'])} -> {fmt(y['recall'])}   "
+                  f"caught {fmt(x['caught_incl_review'])} -> {fmt(y['caught_incl_review'])}   "
+                  f"precision {fmt(x['precision'])} -> {fmt(y['precision'])}")  # fmt: skip
+        va, vb = a["veiled_threat"], b["veiled_threat"]
+        if va["n"]:
+            label = f"veiled threats (n={va['n']})"
+            print(f"  {label:27s} recall {fmt(va['recall'])} -> "
+                  f"{fmt(vb['recall'])}   caught {fmt(va['caught_incl_review'])} -> "
+                  f"{fmt(vb['caught_incl_review'])}")  # fmt: skip
+        print(f"  LLM adjudications: {b['adjudications']}")
+    return report

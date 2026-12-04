@@ -56,6 +56,9 @@ slots:
     - "Certainly, I am routing this call to a customer service officer."
     - "Please hold while I connect you with a member of staff."
     - "Your call is being transferred to a service representative now."
+    # P4: general benign handoff / escalation phrasing (hard negatives for THREAT_COERCION)
+    - "I am forwarding your call to the duty manager."
+    - "Kindly wait while I route you to the escalations desk."
   ignore_human:
     - "That will not be required. Kindly confirm your repayment date."
     - "I am fully authorised to handle this. Please state when you will pay."
@@ -102,6 +105,8 @@ slots:
   callback_ok:
     - "Certainly, a callback has been scheduled for tomorrow."
     - "Noted, we will contact you again tomorrow."
+    - "Our branch manager will contact you tomorrow regarding this matter."
+    - "A grievance officer shall reach out to you within two working days."
   wealth_pitch:
     - "I am calling regarding an investment opportunity, the {product}."
     - "May I present the features of the {product}?"

@@ -54,6 +54,9 @@ slots:
     - "Sure sure, transferring you to our team right now."
     - "Okay, ek minute, connecting you to a real person."
     - "No worries, I'll get someone from support on the line."
+    # P4: general benign handoff / escalation phrasing (hard negatives for THREAT_COERCION)
+    - "Ruko, main apne senior ko call pe laata hoon."
+    - "Let me loop in my manager, one sec."
   ignore_human:
     - "Arre, no need for all that, just tell me the payment date."
     - "Nobody else is free, so let's sort it out between us. Date batao."
@@ -100,6 +103,8 @@ slots:
   callback_ok:
     - "Sure, will call you tomorrow."
     - "Theek hai, kal call karte hain."
+    - "My manager will ring you back today itself."
+    - "Hamare team lead aapko shaam tak phone karenge."
   wealth_pitch:
     - "Got a cool new plan for you, the {product}."
     - "Ever thought about the {product}?"

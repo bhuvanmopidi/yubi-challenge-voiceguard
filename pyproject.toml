@@ -6,8 +6,10 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies are pinned exactly; uv.lock pins the full transitive tree with hashes.
 dependencies = [
+    "anthropic==2.11.0",     # optional live LLM tier (Tier 2); offline runs never call it
     "numpy==2.5.5",
     "pydantic==2.12.5",
+    "python-dotenv==1.2.4",  # loads ANTHROPIC_API_KEY from a git-ignored .env, if present
     "pyyaml==6.0.3",         # policy pack + template banks
     "scikit-learn==1.9.1",   # Tier 1 logistic regression + TF-IDF
     "safetensors==0.8.0",    # loads the vendored static embedding matrix

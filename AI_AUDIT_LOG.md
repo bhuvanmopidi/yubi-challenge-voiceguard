@@ -26,6 +26,8 @@ summarises the most significant ones.
 | 13 | P3 | **high** | False-alarm budget set per turn while humans review per call (about 6× error) |
 | 14 | P3 | low | Heredoc escaping broke `print("\n…")` strings again (third time) |
 | 15 | P3 | medium | A statistical guarantee was tested as if it held on every single draw: flaky test |
+| 16 | P4 | **high** | Model hash changed on every retrain (time + set order in pickle); P3 claim corrected |
+| 17 | P4 | low | Unreadable `if True:` scaffolding in a refactor (rewritten) |
 
 ---
 
@@ -229,3 +231,27 @@ summarises the most significant ones.
   derandomised suite-wide (`tests/conftest.py`), so every machine runs identical examples.
 - **Lesson:** Test what the maths actually promises, and never let CI depend on random
   luck.
+
+### #16: The "deterministic" model hash changed on every retrain (P4), and a wrong P3 claim
+- **What was wrong:** In P3 the AI claimed training was deterministic (the test compared
+  *scores*), and attributed the different Windows and Linux pickle hashes purely to the OS
+  (ADR-019). Neither was the full story: the pickle contained (a) the wall-clock training
+  time and (b) the lexicon vocabulary as a `frozenset`, whose order depends on per-process
+  string-hash randomisation. Two trainings on the *same machine* produced different sha256s,
+  so a sha256 pin, which P4 needed, could never have been reproduced.
+- **How found:** Committing the model required "retraining reproduces the same hash".
+  Training twice into temp folders and `cmp`-ing them failed at byte 77.
+- **Fix:** Timing and host details moved out of the pickle into the manifest; sets pickled
+  as sorted lists (`__getstate__`). Same-machine retraining is now byte-identical (tested).
+  Windows vs Linux: probe scores identical (0.0 difference), thresholds within 1.1e-16, so
+  the test allows a documented 1e-6 tolerance across platforms. ADR-019 corrected.
+- **Lesson:** "Deterministic" must be tested at the level you'll rely on: bytes, not just
+  outputs.
+
+### #17: A refactor of the pipeline produced unreadable `if True:` scaffolding (P4)
+- **What was wrong:** While adding batch scoring, the AI first spliced the new chunk loop into
+  `pipeline.py` with `if True:` blocks to avoid re-indenting the old code. It was
+  functionally fine but hard to explain in a review.
+- **How found:** Read back before running.
+- **Fix:** Rewrote `pipeline.py` cleanly (a small `_Run` class with `verdict_for`/`process`).
+  The behaviour is covered by the existing accounting fuzz test.

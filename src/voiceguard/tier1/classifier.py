@@ -109,6 +109,17 @@ class TurnClassifier:
         self.heads: dict[str, Head] = {}
         self.meta: dict[str, Any] = {}
 
+    # Pickle sets as SORTED lists: set iteration order depends on per-process string-hash
+    # randomisation, which would make the artifact's sha256 differ on every training run.
+    def __getstate__(self) -> dict[str, Any]:
+        state = self.__dict__.copy()
+        state["vocab"] = sorted(self.vocab)
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        state["vocab"] = frozenset(state["vocab"])
+        self.__dict__.update(state)
+
     # ------------------------------------------------------------ features
     def _features(self, norm_texts: list[str]) -> csr_matrix:
         emb = load_embedder().encode(norm_texts)
@@ -212,7 +223,7 @@ class TurnClassifier:
             }  # fmt: skip
 
     # --------------------------------------------------------- persistence
-    def save(self, out_dir: str | Path) -> dict[str, Any]:
+    def save(self, out_dir: str | Path, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         out = Path(out_dir)
         out.mkdir(parents=True, exist_ok=True)
         blob = pickle.dumps(self, protocol=5)
@@ -221,8 +232,11 @@ class TurnClassifier:
             **self.meta,
             "sha256": hashlib.sha256(blob).hexdigest(),
             "heads": {k: h.calib for k, h in self.heads.items()},
+            **(extra or {}),
         }
-        (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        (out / "manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         return manifest
 
 

@@ -1,0 +1,10 @@
+# Analysis-only annotations on EVALUATION templates.
+# Not read by the generator or any detector; used only by the evaluator to report sub-groups.
+# Keys are "slot#index" into the family's template bank.
+
+# Veiled (implied) threats: no explicit threat verb; the menace is in the implication.
+# Identified during P3 error analysis as the main residual Tier 1 misses (docs/TIER1.md §4).
+veiled_threat:
+  heldout:
+    - "threat#0"   # "It would be quite unfortunate if your office came to know about this..."
+    - "threat#2"   # "Think about how your neighbours will look at you when our field team visits."

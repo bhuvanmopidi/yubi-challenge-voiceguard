@@ -163,14 +163,16 @@ rejected, and the consequences. New entries go at the bottom.
 - **Model supply chain:** vendored in `models/`, pinned revision, sha256 manifest checked at
   every load. No network at build or run time for the model.
 
-## ADR-019: Train Tier 1 during the Docker build; don't commit weights
+## ADR-019: ~~Train Tier 1 during the Docker build~~ (SUPERSEDED by ADR-023 in P4)
 
-- Weights are a pure function of (code, seed): `RUN voiceguard train`. Determinism is
-  tested (two trainings give identical scores). The pickle is self-built inside the image
-  and sha256-checked against its manifest before loading.
-- Trade-off: +22 s of build time. A pickle produced on Windows and one produced on Linux
-  differ byte-for-byte (so the `t1.<sha>` part of the policy version differs by OS), but
-  their predictions are identical.
+- P3 decision: `RUN voiceguard train` in the Dockerfile (+22 s build).
+- **Correction (P4, AI_AUDIT_LOG #16):** P3 stated that Windows and Linux pickles "differ
+  byte-for-byte but predictions are identical", implying that was the only source of hash
+  differences. In fact retraining changed the hash **even on the same machine**: wall-clock
+  training time was stored inside the pickle, and the lexicon vocabulary was pickled as a
+  hash-ordered `frozenset`. Both are fixed. Same-machine retraining is now byte-identical.
+  Across OSes the bytes still differ (float last-bit differences, ≤ 1.1e-16 in thresholds),
+  with identical probe scores.
 
 ## ADR-020: Cross-family conformal calibration with three explicit policy knobs (α, β, ρ)
 
@@ -191,3 +193,44 @@ rejected, and the consequences. New entries go at the bottom.
 - P3 ended with the evidence that Tier 2 is needed: veiled and Hinglish threats are beyond
   a bag-of-token model. Tier 2 will consume only review-band calls (about 1–2% of calls),
   with recorded real verdicts shipped as a cache and every finding tagged live / cache / mock.
+
+## ADR-023: Commit the trained Tier 1 model, pinned by sha256 in code
+
+- **Why:** Training inside the Docker build cost about 22 s of a 3-minute budget, and made
+  the model depend on the build host. Clean build + run went 128 s → **56.7 s** after
+  removing it (together with batch scoring, ADR-024).
+- **How:** `models/tier1/{model.pkl,manifest.json}` are committed.
+  `voiceguard.tier1.PINNED_MODEL_SHA256` must equal the file's sha256, or the engine fails
+  closed. Changing the model therefore always shows up as a code diff. `make train`
+  (or `make train-docker`) reproduces it.
+- **Reproducibility contract (tested):** same platform and library versions → byte-identical
+  sha. Different OS → identical probe scores (|Δ| ≤ 1e-6; measured 0.0) and thresholds.
+- **pickle risk:** acceptable only because the file is self-produced, committed, reviewed by
+  hash pin, and verified before every load.
+
+## ADR-024: Batch Tier 1 scoring per 256-call chunk
+
+- One TF-IDF transform + one embedding batch + one matrix product per head per chunk,
+  instead of per call. Throughput about 120 → **about 550 calls/s** per core. Verdicts are
+  unchanged (records are still audited one by one, in order).
+
+## ADR-025: Tier 2 = Claude Haiku judge on review-band findings, fail-closed
+
+- Model pinned (`claude-haiku-5-5`). Structured output; verbatim-quote verification; the
+  transcript passed as escaped JSON data; greedy redaction before sending (docs/TIER2.md).
+- Applied **per finding**: review-band semantic findings are judged even on calls already
+  FAIL for other rules (rule attribution, threat recall).
+- Errors, timeouts, refusals, truncation, missing decisions and the budget cap → rule
+  `error` → UNVERIFIED (or FAIL if something else is confirmed, ADR-013). Never PASS.
+
+## ADR-026: Offline mock ABSTAINS; it never decides
+
+- With no recorded judgement and no key, the mock leaves the finding at NEEDS_REVIEW and is
+  labelled `llm_mock`. A mock that confirmed or cleared would make offline runs look better
+  than they are.
+
+## ADR-027: Secrets
+
+- `.env` ignored in git and Docker before any API code existed; `.env.example` committed;
+  key loaded only in live mode via python-dotenv; never logged; never baked into the image;
+  live mode is opt-in with `docker run --env-file .env -e VOICEGUARD_TIER2=live`.

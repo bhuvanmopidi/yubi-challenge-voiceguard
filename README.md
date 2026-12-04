@@ -44,6 +44,20 @@ docker build -t voiceguard . && docker run --rm -v "%cd%/out:/app/out" voiceguar
 
 Tests inside the container: `docker build -t voiceguard . && docker run --rm voiceguard pytest`
 
+### Optional: live LLM tier (Tier 2)
+
+**No API key is needed for the default run.** Offline, Tier 2 replays real recorded Claude
+judgements from `data/llm_cache/`. For calls without one, a mock *abstains* (the finding stays
+`NEEDS_REVIEW`). To enable the live tier:
+
+```bash
+cp .env.example .env          # then put your key in .env (git-ignored, never committed)
+make run-live                 # = docker run --env-file .env -e VOICEGUARD_TIER2=live ...
+```
+
+The key is never baked into the image or printed. Live spend is hard-capped at $2 in total
+(details: [docs/TIER2.md](docs/TIER2.md)).
+
 ### Optional: local development (needs [uv](https://docs.astral.sh/uv/))
 
 | Goal | Command |
@@ -52,19 +66,22 @@ Tests inside the container: `docker build -t voiceguard . && docker run --rm voi
 | Audit one file | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
 | Generate the labelled evaluation dataset (~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
-| Train + calibrate the Tier 1 classifier (~25 s) | `uv run voiceguard train` |
+| Reproduce the committed Tier 1 model (~30 s) | `make train` (Linux container: `make train-docker`) |
+| Tier 0+1 vs Tier 0+1+2 on the reporting seed | `uv run voiceguard compare --seed 2026 --scale 3` |
+| Record real Tier 2 judgements (needs `.env`) | `uv run voiceguard llm-record --dry-run 5`, then `make llm-record` |
 | Re-run the Tier 1 model bake-off | `uv run --with scikit-learn==1.9.1 --with fastembed==0.9.1 python scripts/bakeoff.py --bge` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-**Timing (measured):** clean `docker build` + `docker run` = **128 s**, including base-image
-pulls, dependency download and Tier 1 training (well under the 3-minute limit). The demo
-itself takes about 20 s. The image is 823 MB.
+**Timing (measured):** clean `docker build` + `docker run` = **56.7 s**, including base-image
+pulls and dependency download (the limit is 3 minutes). The demo itself takes about 10 s.
+The image is 860 MB. The Tier 1 model is committed and sha256-pinned, not trained during
+the build.
 
 The default container command is `voiceguard demo`. It:
 
 1. audits the hand-written samples, including 8 malformed records → `UNVERIFIED`;
 2. generates the labelled evaluation splits (seed 7);
-3. audits every test split **without reading the labels** (Tier 0 + Tier 1);
+3. audits every test split **without reading the labels** (Tier 0 + Tier 1 + Tier 2 offline);
 4. scores the verdicts against the labels: recall / precision / **review rate** per rule;
 5. re-runs the splits in lexical-only mode and prints **before → after** recall.
 
@@ -140,9 +157,8 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 | P1 | Policy catalogue, synthetic call generator, adversarial mutators | ✅ done |
 | P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ✅ done |
 | P3 | Tier 1 classifier, cross-family calibration, conformal review band ([docs/TIER1.md](docs/TIER1.md)) | ✅ done |
-| P4 | Tier 2 LLM judge (live / cache / mock), durable idempotent store | ⏳ |
-| P4 | Batch runtime, idempotent store | ⏳ |
-| P5 | Invariant / property / metamorphic test suite | ⏳ |
+| P4 | Tier 2 LLM judge (live / cache / mock) ([docs/TIER2.md](docs/TIER2.md)), committed pinned model, batch scoring | ✅ done (real judgements pending key) |
+| P5 | Durable idempotent store (UNIQUE call_id + policy_version), invariant / metamorphic suite | ⏳ |
 | P6 | Benchmarks + HTML report | ⏳ |
 
 ---
@@ -168,10 +184,13 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 │   ├── evaluate.py        score verdicts against labels (evaluation only)
 │   ├── synth/             evaluation-only data generator (banks/, scenarios, mutators)
 │   ├── tier1/             static embedder, calibrated classifier, conformal bands, training
+│   ├── tier2/             LLM judge: prompt (injection-safe), quote check, cache, budget, recorder
 │   └── cli.py             `voiceguard` command
 ├── tests/               unit, edge-case, property-based and invariant tests
-├── models/              vendored potion-base-8M (30 MB, MIT, sha256-pinned manifest)
+├── models/              potion-base-8M embeddings (vendored) + tier1/ trained classifier (sha256-pinned)
+├── data/llm_cache/      recorded real Tier 2 judgements (no transcript text; spend ledger)
 ├── scripts/             reproducible model bake-off
+├── .env.example         optional ANTHROPIC_API_KEY for the live tier (copy to .env, git-ignored)
 ├── data/samples/        small hand-written example calls (valid and malformed)
 └── docs/                architecture, input format, policies, dataset, Tier 1, decisions
 ```

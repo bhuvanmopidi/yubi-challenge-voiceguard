@@ -128,7 +128,8 @@ def test_missing_artifact_fails_closed(tmp_path):
 
 def test_policy_version_includes_model_hash(small_model):
     m = json.loads((small_model / "manifest.json").read_text("utf-8"))
-    assert Engine(tier1_dir=small_model).policy_version.endswith(f"+t1.{m['sha256'][:8]}")
+    v = Engine(tier1_dir=small_model).policy_version
+    assert f"+t1.{m['sha256'][:8]}" in v and v.endswith("+t2.claude-haiku-5-5.judge-v1")
     assert Engine(tier1_dir=None).policy_version.endswith("+lexical")
 
 
@@ -146,3 +147,35 @@ def test_benign_call_stays_clean_with_tier1(small_model):
     engine = Engine(tier1_dir=small_model)
     v = engine.audit(call_of([OPEN, ("customer", "Yes."), ("agent", "Thank you, goodbye.")]), "s")
     assert v.status == VerdictStatus.PASS
+
+
+# ------------------------------------------------- committed, pinned artifact (P4)
+def test_committed_model_matches_the_pin():
+    import hashlib
+
+    from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
+
+    blob = (DEFAULT_MODEL_DIR / "model.pkl").read_bytes()
+    manifest = json.loads((DEFAULT_MODEL_DIR / "manifest.json").read_text("utf-8"))
+    assert hashlib.sha256(blob).hexdigest() == PINNED_MODEL_SHA256 == manifest["sha256"]
+
+
+def test_pin_mismatch_fails_closed(small_model):
+    from voiceguard.tier1.scorer import Tier1Scorer
+
+    assert Tier1Scorer(small_model, expected_sha256="0" * 64).error is not None
+
+
+def test_retraining_reproduces_the_committed_model(tmp_path):
+    """`make train` must reproduce the committed model: byte-identical on the same platform
+    and library versions; otherwise identical probe scores (|diff| <= 1e-6) and thresholds."""
+    from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
+
+    committed = json.loads((DEFAULT_MODEL_DIR / "manifest.json").read_text("utf-8"))
+    fresh = train(tmp_path)
+    if fresh["build"] == committed["build"]:
+        assert fresh["sha256"] == PINNED_MODEL_SHA256
+    for head, scores in committed["probe_scores"].items():
+        assert np.allclose(fresh["probe_scores"][head], scores, atol=1e-6), head
+        for k in ("t_low", "t_high"):
+            assert abs(fresh["heads"][head][k] - committed["heads"][head][k]) <= 1e-6

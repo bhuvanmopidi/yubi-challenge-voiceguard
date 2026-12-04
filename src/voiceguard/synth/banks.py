@@ -36,7 +36,13 @@ class Bank:
     slots: dict[str, tuple[str, ...]]
 
     def render(self, slot: str, rng: random.Random, ctx: dict[str, str]) -> str:
-        return rng.choice(self.slots[slot]).format(**ctx)
+        return self.pick(slot, rng, ctx)[1]
+
+    def pick(self, slot: str, rng: random.Random, ctx: dict[str, str]) -> tuple[int, str]:
+        """(template index, rendered text). ``randrange`` consumes the RNG exactly like
+        ``choice`` (both call ``_randbelow(len)``), so datasets are unchanged."""
+        idx = rng.randrange(len(self.slots[slot]))
+        return idx, self.slots[slot][idx].format(**ctx)
 
 
 @cache

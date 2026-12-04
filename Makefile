@@ -2,11 +2,15 @@
 IMAGE ?= voiceguard
 OUT   ?= $(CURDIR)/out
 
-.PHONY: run build test-docker local test lint fmt schema clean
+.PHONY: run run-live build test-docker local test lint fmt schema train train-docker llm-record clean
 
-run: build                      ## build image + run pipeline on sample data (outputs in ./out)
+run: build                      ## build image + run the end-to-end demo offline (outputs in ./out)
 	mkdir -p $(OUT)
 	docker run --rm -v "$(OUT):/app/out" $(IMAGE)
+
+run-live: build                 ## same, with the LIVE LLM tier (needs ANTHROPIC_API_KEY in .env)
+	mkdir -p $(OUT)
+	docker run --rm --env-file .env -e VOICEGUARD_TIER2=live -v "$(OUT):/app/out" $(IMAGE)
 
 build:
 	docker build -t $(IMAGE) .
@@ -15,21 +19,30 @@ test-docker: build              ## run the full test suite inside the container
 	docker run --rm $(IMAGE) pytest
 
 local:                          ## run without Docker (requires uv)
-	uv run voiceguard run --input data/samples/calls.jsonl --out out
+	uv run voiceguard demo
 
 test:
 	uv run pytest
 
 lint:
-	uv run ruff check src tests
-	uv run ruff format --check src tests
+	uv run ruff check src tests scripts
+	uv run ruff format --check src tests scripts
 
 fmt:
-	uv run ruff format src tests
-	uv run ruff check --fix src tests
+	uv run ruff format src tests scripts
+	uv run ruff check --fix src tests scripts
 
 schema:                         ## regenerate docs/schema/call.schema.json from the pydantic models
 	uv run voiceguard schema > docs/schema/call.schema.json
+
+train:                          ## reproduce the committed Tier 1 model (models/tier1)
+	uv run voiceguard train --out models/tier1 --seed 7
+
+train-docker: build             ## same, inside the Linux container (canonical build environment)
+	docker run --rm -v "$(CURDIR)/models:/app/models" $(IMAGE) voiceguard train --out /app/models/tier1 --seed 7
+
+llm-record:                     ## record real Tier 2 judgements into the committed cache (needs .env)
+	uv run voiceguard llm-record
 
 clean:
 	rm -rf out .pytest_cache .ruff_cache

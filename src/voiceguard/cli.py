@@ -1,9 +1,12 @@
 """Command-line entry point: ``voiceguard <command>``.
 
-run       audit one call file (.jsonl/.json): out/verdicts.jsonl + out/summary.json
-generate  write labelled synthetic evaluation splits
-demo      end to end: audit the samples, generate data, audit every test split, score
-schema    print the JSON Schema of the input contract
+run         audit one call file (.jsonl/.json): out/verdicts.jsonl + out/summary.json
+train       reproduce the committed Tier 1 model (models/tier1)
+generate    write labelled synthetic evaluation splits
+demo        end to end: audit the samples, generate data, audit every test split, score
+compare     Tier 0+1 vs Tier 0+1+2 on a labelled seed (recall, precision, review, veiled)
+llm-record  record real Tier 2 judgements into the committed cache (dry-run + budget cap)
+schema      print the JSON Schema of the input contract
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from pathlib import Path
 from voiceguard.engine import Engine
 from voiceguard.pipeline import RunSummary, audit_file, write_summary
 from voiceguard.schemas import Call
+from voiceguard.tier1 import DEFAULT_MODEL_DIR
 
 TEST_SPLITS = ("test_id", "test_heldout", "test_paraphrase", "test_adversarial")
 
@@ -30,7 +34,6 @@ def _print_summary(s: RunSummary) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    _ensure_tier1(Path(args.tier1))
     engine = Engine(tier1_dir=args.tier1)
     out = Path(args.out)
     summary = audit_file(args.input, out / "verdicts.jsonl", engine)
@@ -57,21 +60,15 @@ def cmd_train(args: argparse.Namespace) -> int:
     from voiceguard.tier1.train import train
 
     m = train(args.out, seed=args.seed)
-    print(f"[voiceguard] Tier 1 trained in {m['seconds']}s -> {args.out} (sha {m['sha256'][:12]})")
+    print(f"[voiceguard] Tier 1 trained in {m['seconds']}s -> {args.out}")
+    print(f"[voiceguard] sha256 {m['sha256']}")
+    print("[voiceguard] if this is the committed model, set voiceguard.tier1.PINNED_MODEL_SHA256")
     for head, c in m["heads"].items():
         print(
             f"  {head:28s} t_low={c['t_low']:.3f} t_high={c['t_high']:.3f} "
             f"review_band={c['review_band']}"
         )
     return 0
-
-
-def _ensure_tier1(model_dir: Path) -> None:
-    if not (model_dir / "model.pkl").exists():
-        from voiceguard.tier1.train import train
-
-        print(f"[voiceguard] no Tier 1 model at {model_dir}; training it now (seeded)...")
-        train(model_dir)
 
 
 SOFT_RULES = ("THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM",
@@ -85,7 +82,6 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
     t0 = time.perf_counter()
     out = Path(args.out)
-    _ensure_tier1(Path(args.tier1))
     engine = Engine(tier1_dir=args.tier1)
     if engine.t1 is not None and engine.t1.error:
         print(
@@ -162,6 +158,22 @@ def cmd_schema(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_llm_record(args: argparse.Namespace) -> int:
+    from voiceguard.tier2.record import record
+
+    rep = record(Path(args.work), args.dry_run, args.cap)
+    for k, v in rep.items():
+        print(f"[voiceguard] {k:30s} {v}")
+    return 1 if rep["errors"] else 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    from voiceguard.evaluate import compare_tiers
+
+    compare_tiers(Path(args.out), seed=args.seed, scale=args.scale)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="voiceguard", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -169,11 +181,11 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="audit one call file")
     run.add_argument("--input", default="data/samples/calls.jsonl")
     run.add_argument("--out", default="out")
-    run.add_argument("--tier1", default="artifacts/tier1", help="Tier 1 model directory")
+    run.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
     run.set_defaults(func=cmd_run)
 
     tr = sub.add_parser("train", help="train + calibrate the Tier 1 classifier (seeded)")
-    tr.add_argument("--out", default="artifacts/tier1")
+    tr.add_argument("--out", default=str(DEFAULT_MODEL_DIR))
     tr.add_argument("--seed", type=int, default=7)
     tr.set_defaults(func=cmd_train)
 
@@ -188,11 +200,23 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--out", default="out")
     demo.add_argument("--seed", type=int, default=7)
     demo.add_argument("--scale", type=float, default=1.0)
-    demo.add_argument("--tier1", default="artifacts/tier1", help="Tier 1 model directory")
+    demo.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
     demo.set_defaults(func=cmd_demo)
 
     schema = sub.add_parser("schema", help="print the input JSON Schema")
     schema.set_defaults(func=cmd_schema)
+
+    rec = sub.add_parser("llm-record", help="record REAL Tier 2 judgements (needs a key)")
+    rec.add_argument("--dry-run", type=int, default=None, metavar="N", help="judge only N calls")
+    rec.add_argument("--cap", type=float, default=2.0, help="hard budget cap in USD (total)")
+    rec.add_argument("--work", default="out/llm_record")
+    rec.set_defaults(func=cmd_llm_record)
+
+    cmp_ = sub.add_parser("compare", help="Tier 0+1 vs Tier 0+1+2 on a labelled seed")
+    cmp_.add_argument("--seed", type=int, default=2026)
+    cmp_.add_argument("--scale", type=float, default=3.0)
+    cmp_.add_argument("--out", default="out/compare")
+    cmp_.set_defaults(func=cmd_compare)
     return p
 
 

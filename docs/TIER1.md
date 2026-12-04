@@ -137,3 +137,39 @@ Call-level review rate: 2.4% held-out, 0.0% paraphrase, 0.9% adversarial.
    development the seed-7 held-out aggregates were viewed twice. Individual held-out calls
    were not inspected before freezing.
 3. Final numbers: fresh seed 2026, generated after the model and knobs were frozen.
+
+## 6. P4 update: handoff hard negatives, committed model
+
+**Change:** general benign handoff and escalation phrasing ("Let me transfer you to my team
+lead…", "My supervisor will call you back by this evening.", "Ruko, main apne senior ko
+call pe laata hoon.", …) added to the three **train** families only. They were written fresh,
+not derived from the held-out template behind the P3 false alarms. Leakage tests pass, and
+a new test (`test_evaluation_splits_are_frozen`) proves the evaluation data is byte-identical.
+The model is now committed (`models/tier1`, sha256-pinned), not trained at build time.
+
+**Re-report, seed 2026 × 3 (the same frozen sets as P3), THREAT_COERCION, Tier 0+1:**
+
+| Split | Metric | P3 model | P4 model |
+|---|---|---|---|
+| held-out | precision | 0.28 | **1.00** |
+| held-out | recall (confirmed) | 0.30 | 0.30 |
+| held-out | caught incl. review | **0.61** | 0.36 |
+| held-out | call review rate | 2.4% | 3.0% |
+| paraphrase | recall | **0.78** | 0.60 |
+| paraphrase | precision | 0.38 | 0.32 |
+| adversarial | recall | **0.41** | 0.35 |
+| adversarial | caught incl. review | **0.59** | 0.39 |
+| adversarial | precision | 0.37 | 0.35 |
+| held-out | veiled threats caught incl. review (n=33) | – | 0.09 |
+
+**Reading it honestly:** the targeted false-alarm class is gone (held-out precision 0.28 →
+1.00), but recall on new wording got *worse*. Adding templates also re-draws the whole
+training set (which template every call uses), and with only about 4–6 threat templates
+per family the decision boundary moves a lot between training sets. **Model variance across
+equally reasonable training sets is as large as the effect of the fix.** That's the
+strongest argument that this classifier must stay a *triage* layer, and that a
+semantically stronger judge is needed for threats (Tier 2, docs/TIER2.md).
+
+Seed-2026 caveat: the P4 change targeted a failure class *found on* seed 2026 (P3 error
+analysis). Its held-out precision gain is therefore partly an in-sample result for that
+template.

@@ -157,3 +157,34 @@ Guarantees added in P3:
 
 Throughput with Tier 1: about 120 calls/s per core (vs about 700 for Tier 0 alone).
 100k calls/day ≈ 1.2 calls/s, so about 100× headroom on one core.
+
+## 9. Tier 2 and runtime changes (P4)
+
+```
+pipeline: read 256 records ─► engine.prefetch(chunk)  (Tier 1 scores, vectorised)
+          for each record ─► monitors (Tier 0 + Tier 1)
+                           └─► review-band semantic findings? ─► Tier2Judge.judge(call, rules)
+                                    cache hit ─► llm_cache   │  live ─► Claude Haiku (parse →
+                                    miss+offline ─► llm_mock │         JudgeOutput) ─► cache
+                                    ─► quote verification ─► confirmed / cleared /
+                                       rejected_quote / abstained   (errors → rule error)
+```
+
+| Module | Responsibility |
+|---|---|
+| `tier2/config.py` | Pinned model ID, prices, timeout, budget cap, judged rules, `VOICEGUARD_TIER2` |
+| `tier2/prompt.py` | Constant system prompt; redacted transcript as escaped JSON data; cache key |
+| `tier2/judge.py` | Structured-output call, quote verification, cache, budget ledger, fail-closed errors |
+| `tier2/record.py` | `voiceguard llm-record`: find review-band targets, dry run, capped recording |
+| `tier1/__init__.py` | `DEFAULT_MODEL_DIR`, `PINNED_MODEL_SHA256` (engine refuses any other model) |
+
+Guarantees added in P4:
+
+17. **Tier 2 is fail-closed:** timeout, API error, refusal, truncation, missing decision and
+    budget cap all → rule `error` → never PASS (parametrised test).
+18. **Evidence is verified:** an LLM violation counts only with a verbatim quote from a real
+    agent turn. Fabricated or mis-attributed quotes are rejected and logged.
+19. **No PII leaves the machine:** redaction happens before the prompt is built (tested).
+20. **Frozen evaluation data:** fingerprints of the evaluation splits are asserted in tests.
+21. **Committed model = pinned model:** file sha256 == manifest == code pin (tested);
+    retraining reproduces it (byte-identical on the same platform, identical scores across OS).
