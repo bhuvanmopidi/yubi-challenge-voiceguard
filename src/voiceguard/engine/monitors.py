@@ -251,7 +251,9 @@ class SemanticMonitor(Monitor):
             if t.speaker not in speakers:
                 continue
             if pats.search(self.lex.norm(t.text)):
-                findings.append(_finding(self.rule, "Lexicon match.", [_turn_ev(call, t.turn_id)]))
+                # band="lexicon": confirmed offline; with Tier 2, the judge decides (ADR-037)
+                ev = [_turn_ev(call, t.turn_id)]
+                findings.append(_finding(self.rule, "Lexicon match.", ev, band="lexicon"))
                 continue
             if self.t1 is None:
                 continue

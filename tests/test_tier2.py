@@ -378,3 +378,30 @@ def test_any_backend_satisfying_the_interface_works(tmp_path, monkeypatch):
     other = Tier2Judge("offline", cache_path=tmp_path / "c.jsonl")  # default Anthropic id
     assert other.key_for(make_call(), ["THREAT_COERCION"]) != judge.key_for(
         make_call(), ["THREAT_COERCION"])  # fmt: skip
+
+
+# ------------------------------------------- P6: word-list hits go to the judge (#21)
+def _lexicon_threat_call():
+    return make_call(agent_text="If you do not pay, the police will come to arrest you.")
+
+
+def test_lexicon_hit_cleared_by_judge_passes(tmp_path):
+    judge, client = live_judge(tmp_path, ("end_turn", decision(violated=False)))
+    v = Engine(tier1_dir=None, tier2=judge).audit(_lexicon_threat_call(), "sha")
+    assert "THREAT_COERCION" not in {f.rule_id for f in v.findings}
+    assert adj(v).outcome == "cleared" and client.messages.calls == 1
+
+
+def test_lexicon_hit_confirmed_by_judge_fails_with_llm_evidence(tmp_path):
+    q = "the police will come to arrest you"
+    judge, _ = live_judge(tmp_path, ("end_turn", decision(quote=q)))
+    v = Engine(tier1_dir=None, tier2=judge).audit(_lexicon_threat_call(), "sha")
+    f = [f for f in v.findings if f.rule_id == "THREAT_COERCION"]
+    assert v.status == VerdictStatus.FAIL and [x.source for x in f] == [VerdictSource.LLM_LIVE]
+
+
+def test_lexicon_hit_still_fails_offline_or_when_judge_abstains(tmp_path):
+    for judge in (None, Tier2Judge("offline", cache_path=tmp_path / "empty.jsonl")):
+        v = Engine(tier1_dir=None, tier2=judge).audit(_lexicon_threat_call(), "sha")
+        f = next(f for f in v.findings if f.rule_id == "THREAT_COERCION")
+        assert v.status == VerdictStatus.FAIL and f.band == "lexicon"

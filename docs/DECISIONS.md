@@ -304,3 +304,39 @@ rejected, and the consequences. New entries go at the bottom.
 
 - `source:` is required by the policy schema and copied into `Finding.regulation_ref`.
   "Internal policy" is stated explicitly where no regulation mandates the rule.
+
+## ADR-037: Word-list (lexicon) hits go to the LLM judge when it's available
+
+- **Motivated by AI_AUDIT_LOG #21:** the frozen pattern `call … manager` auto-FAILed the benign
+  "I am forwarding your call to the duty manager", and the judge could never correct it.
+- **Change (general, not tuning):** semantic lexicon findings carry `band="lexicon"`. With Tier
+  2: confirmed → FAIL with the LLM's verified quote; cleared → dropped; abstained or rejected
+  quote → still FAIL. Offline (no Tier 2): FAIL exactly as before. The lexicon itself is
+  untouched.
+- **Measured (seed 2026, with recorded Tier 2, strict):** threat precision on familiar wording
+  0.913 → **1.000** (fp 2 → 0); held-out / paraphrase / adversarial unchanged (no lexicon
+  false positives there); recall unchanged on all four sets. Ablation switch:
+  `Engine(lexicon_to_judge=False)`.
+
+## ADR-038: Durable verdict store keyed on (content sha256, policy_version)
+
+- SQLite (WAL), PRIMARY KEY on both columns, `INSERT OR IGNORE`. A content edit or any policy,
+  model or prompt change → a new key → a re-audit. The same content under the same policy
+  → reuse (tested across "processes", and with 12 concurrent writers → exactly 1 row).
+- At 10×: Postgres or ClickHouse with the same composite key, partitioned by content hash.
+
+## ADR-039: Confidence intervals grouped by template, made conservative
+
+- Calls generated from the same template aren't independent evidence. Benchmark CIs come from
+  a cluster bootstrap over templates, widened to a Wilson interval on the template count when
+  that is wider. A plain bootstrap collapses to [1, 1] when all 4 held-out threat templates are
+  caught (AI_AUDIT_LOG #22). Headline held-out threat recall with Tier 2: 1.00 [0.51, 1.00],
+  replacing the call-level [0.80, 1.00] reported in P4b/P5.
+
+## ADR-040: Submission freeze = commit A (code) + commit B (SHA only)
+
+- A commit can't contain its own hash (the hash depends on the content). So: freeze all
+  code, data and docs in **commit A**; then **commit B** changes only one line of
+  SUBMISSION.md, writing A's SHA into "Target Commit Hash". B is what gets submitted and
+  checked out by the graders. It's identical to A except for that line, which the word-count
+  and template tests still validate.

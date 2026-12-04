@@ -32,6 +32,8 @@ summarises the most significant ones.
 | 19 | P4b | **high** | `load_dotenv()` searched upward and loaded the real key into the test process |
 | 20 | P5 | medium | Audit trail hard-coded the Claude model ID for any judge backend |
 | 21 | P5 | medium | Frozen lexicon misfires on a benign hard negative; lexicon hits bypass Tier 2 |
+| 22 | P6 | **high** | Template-bootstrap CI degenerated to [1, 1] on 4 templates (and earlier call-level CIs were too narrow) |
+| 23 | P6 | low | A test overwrote its own input file |
 
 ---
 
@@ -307,3 +309,25 @@ summarises the most significant ones.
 - **Fix:** Not changed in P5. The lexicon is frozen, and fixing it after seeing results would
   repeat the tuning-on-test problem. Documented as a known gap with the remedy (route lexicon
   hits to the judge when available) in docs/ROADMAP.md §7 and TIER2.md §12.
+
+### #22: My confidence intervals claimed certainty from four templates (P6)
+- **What was wrong:** The first benchmark CI implementation was a cluster bootstrap over
+  templates. For held-out threats with Tier 2, all 4 templates were fully caught, so every
+  bootstrap resample was also perfect and the CI came out as **[1.00, 1.00]**. That's a claim
+  of certainty from 4 phrasings. The P4b/P5 call-level Wilson CI ([0.80, 1.00]) had the
+  opposite problem: it treated 15 calls from 4 templates as 15 independent observations.
+- **How found:** Reading the first benchmark output: a zero-width interval on n = 4 is
+  impossible for an honest 95% CI.
+- **Fix:** Report the wider of (template-cluster bootstrap, Wilson with n = number of
+  templates). Held-out Tier 2 threat recall is now 1.00 [0.51, 1.00]. README and SUBMISSION
+  updated. Tests: `test_template_ci_does_not_degenerate_when_every_template_succeeds` and the
+  2-template clustering test.
+
+### #23: A test wrote its output over its own input (P6)
+- **What was wrong:** The first version of the durable-store test ran the second
+  `audit_file` with the same path for input and output, so it read a file while truncating
+  it. The assertion failed for a reason unrelated to the store.
+- **How found:** The test failed. Separate in/out paths made it pass, and the store logic was
+  unchanged.
+- **Fix:** Distinct paths. The muddled final assertion was rewritten to test the actual
+  property (a new policy_version misses the store).

@@ -49,3 +49,9 @@ clean:
 
 select-model:                   ## 5-seed stability study; ship the median-calibration-AP seed
 	uv run voiceguard train-seeds --work out/seeds --ship
+
+bench:                          ## benchmark harness -> docs/benchmark_report.html (~35 s)
+	uv run voiceguard bench --out out/bench --publish docs/benchmark_report.html
+
+replay:                         ## live replay demo page -> docs/replay.html
+	uv run voiceguard replay --out docs/replay.html

@@ -20,6 +20,7 @@ from pathlib import Path
 from voiceguard.engine import Engine
 from voiceguard.pipeline import RunSummary, audit_file, write_summary
 from voiceguard.schemas import Call
+from voiceguard.store import VerdictStore
 from voiceguard.tier1 import DEFAULT_MODEL_DIR
 
 TEST_SPLITS = ("test_id", "test_heldout", "test_paraphrase", "test_adversarial")
@@ -36,9 +37,13 @@ def _print_summary(s: RunSummary) -> None:
 def cmd_run(args: argparse.Namespace) -> int:
     engine = Engine(tier1_dir=args.tier1)
     out = Path(args.out)
-    summary = audit_file(args.input, out / "verdicts.jsonl", engine)
+    store = None if args.no_store else VerdictStore(args.store)
+    summary = audit_file(args.input, out / "verdicts.jsonl", engine, store)
     write_summary(summary, out / "summary.json")
     _print_summary(summary)
+    if store is not None:
+        print(f"[voiceguard] store {args.store}: {summary.store_hits} verdict(s) reused, "
+              f"not re-audited; {store.count()} stored")  # fmt: skip
     print(f"[voiceguard] policy {engine.policy_version}; wrote {out / 'verdicts.jsonl'}")
     return 0
 
@@ -187,7 +192,7 @@ def cmd_llm_record(args: argparse.Namespace) -> int:
     datasets = []
     for spec in args.datasets.split(","):  # "seed:scale", in priority order
         seed, scale = spec.split(":")
-        splits = test_splits[1:] if seed == "2026" else test_splits  # report set vs demo set
+        splits = test_splits  # all 4 evaluation sets (benchmark needs test_id on seed 2026 too)
         datasets.append((int(seed), float(scale), splits))
     rep = record(Path(args.work), args.dry_run, args.cap, args.workers, tuple(datasets))
     for k, v in rep.items():
@@ -217,9 +222,30 @@ def cmd_stream(args: argparse.Namespace) -> int:
         if args.follow
         else (stdin_lines())
     )
-    s = audit_stream(lines, sys.stdout, engine)  # stdout = verdict JSONL only
+    store = None if args.no_store else VerdictStore(args.store)
+    s = audit_stream(lines, sys.stdout, engine, store)  # stdout = verdict JSONL only
     print(f"[voiceguard] stream ended: records={s.records_in} verdicts={s.verdicts_out} "
           f"{s.status_counts}", file=sys.stderr)  # fmt: skip
+    return 0
+
+
+def cmd_bench(args: argparse.Namespace) -> int:
+    from voiceguard.bench import run
+
+    t0 = time.perf_counter()
+    rep = run(Path(args.out))
+    if args.publish:
+        Path(args.publish).write_text((Path(args.out) / "report.html").read_text("utf-8"), "utf-8")
+    secs = time.perf_counter() - t0
+    print(f"[voiceguard] benchmark done in {secs:.0f}s -> {args.out}/report.html "
+          f"(policy {rep['environment']['policy_version']})")  # fmt: skip
+    return 0
+
+
+def cmd_replay(args: argparse.Namespace) -> int:
+    from voiceguard.replay import build
+
+    print(f"[voiceguard] replay page -> {build(Path(args.out))}")
     return 0
 
 
@@ -238,6 +264,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--input", default="data/samples/calls.jsonl")
     run.add_argument("--out", default="out")
     run.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
+    run.add_argument("--store", default="out/verdict_store.sqlite", help="durable verdict store")
+    run.add_argument("--no-store", action="store_true", help="disable the durable store")
     run.set_defaults(func=cmd_run)
 
     tr = sub.add_parser("train", help="train + calibrate the Tier 1 classifier (seeded)")
@@ -278,7 +306,18 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--follow", default=None, help="tail this growing JSONL file instead of stdin")
     st.add_argument("--idle-timeout", type=float, default=None, help="stop after N idle seconds")
     st.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
+    st.add_argument("--store", default="out/verdict_store.sqlite", help="durable verdict store")
+    st.add_argument("--no-store", action="store_true", help="disable the durable store")
     st.set_defaults(func=cmd_stream)
+
+    bn = sub.add_parser("bench", help="benchmark harness -> self-contained HTML report")
+    bn.add_argument("--out", default="out/bench")
+    bn.add_argument("--publish", default=None, help="also copy report.html to this path")
+    bn.set_defaults(func=cmd_bench)
+
+    rp = sub.add_parser("replay", help="static HTML page replaying violating calls turn by turn")
+    rp.add_argument("--out", default="out/replay.html")
+    rp.set_defaults(func=cmd_replay)
 
     ts = sub.add_parser("train-seeds", help="5-seed stability study + median-seed selection")
     ts.add_argument("--work", default="out/seeds")

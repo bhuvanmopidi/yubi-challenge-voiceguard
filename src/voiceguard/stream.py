@@ -23,6 +23,7 @@ from typing import TextIO
 from voiceguard.engine import Engine
 from voiceguard.ingest import IngestOk, parse_line
 from voiceguard.pipeline import RunSummary, _Run
+from voiceguard.store import VerdictStore
 
 
 def follow(path: Path, poll_s: float = 0.2, idle_timeout_s: float | None = None) -> Iterator[bytes]:
@@ -47,9 +48,11 @@ def follow(path: Path, poll_s: float = 0.2, idle_timeout_s: float | None = None)
             idle += poll_s
 
 
-def audit_stream(lines: Iterable[bytes], out: TextIO, engine: Engine) -> RunSummary:
+def audit_stream(
+    lines: Iterable[bytes], out: TextIO, engine: Engine, store: VerdictStore | None = None
+) -> RunSummary:
     summary = RunSummary("<stream>", engine.policy_version)
-    run = _Run(engine, summary, out)
+    run = _Run(engine, summary, out, store)
     t0 = time.perf_counter()
     for lineno, raw in enumerate(lines, start=1):
         res = parse_line(raw, lineno)

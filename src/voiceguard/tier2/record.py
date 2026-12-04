@@ -68,6 +68,10 @@ def collect_targets(work_dir: Path, datasets: tuple = DATASETS) -> list[Target]:
         if isinstance(r, IngestOk)
     ]
     targets += _review_band_targets(ROOT / "data/samples/calls.jsonl", engine, "samples")
+    # the injection calls also as the engine ROUTES them (rule subset), not only all-rules
+    targets += _review_band_targets(
+        ROOT / "data/samples/injection_calls.jsonl", engine, "injection_routed"
+    )
     for seed, scale, splits in datasets:
         d = work_dir / f"seed{seed}_x{scale:g}"
         write_dataset(d, base_seed=seed, scale=scale, splits=list(splits))

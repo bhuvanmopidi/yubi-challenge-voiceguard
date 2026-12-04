@@ -25,6 +25,7 @@ from typing import TextIO
 from voiceguard.engine import Engine
 from voiceguard.ingest import IngestError, IngestOk, IngestResult, iter_calls
 from voiceguard.schemas import CallVerdict
+from voiceguard.store import VerdictStore
 
 CHUNK_SIZE = 256
 
@@ -36,6 +37,7 @@ class RunSummary:
     records_in: int = 0
     verdicts_out: int = 0
     duplicates_skipped: int = 0
+    store_hits: int = 0  # verdicts reused from the durable store (not re-audited)
     status_counts: dict[str, int] = field(default_factory=dict)
     findings_by_rule: dict[str, int] = field(default_factory=dict)
     seconds: float = 0.0
@@ -59,8 +61,10 @@ def _chunks(items: Iterable[IngestResult], n: int) -> Iterator[list[IngestResult
 class _Run:
     """State of one ``audit_file`` run: counters, seen ids, output handle."""
 
-    def __init__(self, engine: Engine, summary: RunSummary, fh: TextIO):
-        self.engine, self.summary, self.fh = engine, summary, fh
+    def __init__(
+        self, engine: Engine, summary: RunSummary, fh: TextIO, store: VerdictStore | None = None
+    ):
+        self.engine, self.summary, self.fh, self.store = engine, summary, fh, store
         self.statuses: Counter[str] = Counter()
         self.by_rule: Counter[str] = Counter()
         self.seen: dict[str, str] = {}  # call_id -> input sha256
@@ -77,7 +81,15 @@ class _Run:
             reason = "conflicting duplicate call_id: same id, different content"
             return self.engine.rejected(cid, res.input_sha256, [reason], res.source_line)
         self.seen[cid] = res.input_sha256
-        return self.engine.audit(res.call, res.input_sha256, res.source_line)
+        if self.store is not None:  # durable idempotency across runs
+            stored = self.store.get(res.input_sha256, self.engine.policy_version)
+            if stored is not None:
+                self.summary.store_hits += 1
+                return stored.model_copy(update={"source_line": res.source_line})
+        verdict = self.engine.audit(res.call, res.input_sha256, res.source_line)
+        if self.store is not None:
+            self.store.put(verdict)
+        return verdict
 
     def process(self, res: IngestResult) -> None:
         self.summary.records_in += 1
@@ -91,13 +103,18 @@ class _Run:
         self.summary.verdicts_out += 1
 
 
-def audit_file(input_path: str | Path, out_path: str | Path, engine: Engine) -> RunSummary:
+def audit_file(
+    input_path: str | Path,
+    out_path: str | Path,
+    engine: Engine,
+    store: VerdictStore | None = None,
+) -> RunSummary:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     summary = RunSummary(str(input_path), engine.policy_version)
     t0 = time.perf_counter()
     with out_path.open("w", encoding="utf-8", newline="\n") as fh:
-        run = _Run(engine, summary, fh)
+        run = _Run(engine, summary, fh, store)
         for chunk in _chunks(iter_calls(input_path), CHUNK_SIZE):
             engine.prefetch([r.call for r in chunk if isinstance(r, IngestOk)])
             for res in chunk:

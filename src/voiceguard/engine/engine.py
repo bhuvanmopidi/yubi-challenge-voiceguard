@@ -73,9 +73,11 @@ class Engine:
         tier1_dir: str | Path | None = DEFAULT_MODEL_DIR,
         tier2: Tier2Judge | None | object = _FROM_ENV,
         qa_sample_rate: float | None = None,
+        lexicon_to_judge: bool = True,
     ):
         self.pack = pack or load_policy_pack()
         self.lexicon = Lexicon(self.pack.lexicon_data)
+        self.lexicon_to_judge = lexicon_to_judge  # ADR-037; False = pre-P6 behaviour (ablation)
         # PASS sampling audit rate: policy pack default unless overridden (0 disables).
         self.qa_sample_rate = (
             self.pack.qa_sampling.pass_sample_rate if qa_sample_rate is None else qa_sample_rate
@@ -216,12 +218,18 @@ class Engine:
     ) -> list[Finding]:
         """Send review-band semantic rules to the LLM judge and apply its decisions."""
         assert self.t2 is not None
-        confirmed = {f.rule_id for f in findings if not f.uncertain}
+        # A rule goes to the judge if its only evidence is uncertain (screen/review band) or a
+        # word-list match (band="lexicon", ADR-037 / AI_AUDIT_LOG #21). A classifier
+        # confirm-band finding is still final on its own.
+        soft_bands = ("lexicon",) if self.lexicon_to_judge else ()
+        hard = {f.rule_id for f in findings if not f.uncertain and f.band not in soft_bands}
         rules = sorted(
             {
                 f.rule_id
                 for f in findings
-                if f.uncertain and f.rule_id in JUDGED_RULES and f.rule_id not in confirmed
+                if f.rule_id in JUDGED_RULES
+                and f.rule_id not in hard
+                and (f.uncertain or f.band in soft_bands)
             }
         )
         if not rules:
@@ -252,8 +260,13 @@ class Engine:
                 cache_key=d.cache_key,
             ))  # fmt: skip
             if d.outcome in ("confirmed", "cleared"):
-                out = [f for f in out if not (f.rule_id == d.rule_id and f.uncertain)]
-            else:  # abstained / rejected_quote: humans keep review-band items, never screen-only
+                # the judge's decision replaces Tier 1 uncertainty AND word-list matches
+                replaced = lambda f, r=d.rule_id: (  # noqa: E731
+                    f.rule_id == r and (f.uncertain or f.band == "lexicon")
+                )
+                out = [f for f in out if not replaced(f)]
+            else:  # abstained / rejected_quote: lexicon hits stay FAIL (as offline); humans keep
+                #   review-band items; screen-only items are dropped
                 out = [f for f in out if not (f.rule_id == d.rule_id and f.band == "screen")]
             if d.outcome == "confirmed":
                 rule = self.pack.get(d.rule_id)
