@@ -62,8 +62,10 @@ class PolicyPack(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     version: str = Field(min_length=1)
+    lexicons: str | None = None  # path relative to the pack file
     rules: list[Rule] = Field(min_length=1)
     content_sha256: str = ""
+    lexicon_data: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _unique_ids(self) -> PolicyPack:
@@ -90,7 +92,15 @@ class PolicyPack(BaseModel):
 
 
 def load_policy_pack(path: str | Path = DEFAULT_PACK) -> PolicyPack:
-    raw_bytes = Path(path).read_bytes()
+    """Load a pack and its lexicon. The content hash covers BOTH files: changing a single
+    regex changes verdicts, so it must also change the version used in idempotency keys."""
+    path = Path(path)
+    raw_bytes = path.read_bytes()
     data = yaml.safe_load(raw_bytes)
-    data["content_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+    digest = hashlib.sha256(raw_bytes)
+    if data.get("lexicons"):
+        lex_bytes = (path.parent / data["lexicons"]).read_bytes()
+        digest.update(b"\n--- lexicons ---\n" + lex_bytes)  # separator avoids ambiguity
+        data["lexicon_data"] = yaml.safe_load(lex_bytes)
+    data["content_sha256"] = digest.hexdigest()
     return PolicyPack.model_validate(data)

@@ -114,3 +114,42 @@ rejected, and the consequences. New entries go at the bottom.
 - **Alternative (for hardened deployments):** run as the host user with
   `docker run --user "$(id -u):$(id -g)" -v "$(pwd)/out:/app/out" voiceguard`, or write to a
   named volume instead of a bind mount.
+
+## ADR-013: Verdict precedence FAIL > UNVERIFIED > NEEDS_REVIEW > PASS, with per-rule coverage
+
+- **Decision:** A confirmed violation always surfaces as `FAIL`. A rule error makes `PASS`
+  impossible. Each verdict carries `rule_coverage` (`checked` / `not_applicable` / `error`).
+- **Rejected:** "UNVERIFIED wins over FAIL" would hide a proven violation behind an unrelated
+  crash. A single boolean "passed" can't show *what* was checked.
+
+## ADR-014: Detection is precise; redaction is greedy
+
+- **Context:** The two have opposite costs. A false *violation* wastes reviewer time; a
+  missed *redaction* leaks personal data permanently.
+- **Decision:** Violations need a checksum-valid identifier (Verhoeff / Luhn + card-network
+  prefix and length). Redaction masks the whole token run around any identifier, plus any
+  run of ≥ 8 digits or PAN-shaped text, valid or not.
+- **Found by:** the privacy invariant test (AI_AUDIT_LOG #10).
+
+## ADR-015: Stutter-repaired PII matches are *uncertain* (NEEDS_REVIEW), not FAIL
+
+- **Why:** Each repair candidate is another roughly 1-in-10 chance that a random number passes
+  a checksum. Evidence that needed repair is weaker, so a human confirms it
+  (AI_AUDIT_LOG #9).
+
+## ADR-016: Lexicon frozen before held-out evaluation; lexical baseline kept for comparison
+
+- **Decision:** `lexicons/v1.yaml` was written from the train family only and committed
+  (`005039c`) before any held-out run. Semantic rules use a *lexical baseline* in P2. P3
+  adds a calibrated classifier, and the baseline stays as the comparison point.
+- **Disclosure:** The same author (AI-assisted) wrote the held-out templates, so complete
+  "blindness" can't be claimed. The safeguards are the frozen commit, the leakage tests,
+  and reporting a fresh, never-inspected seed in final benchmarks (ADR-017).
+
+## ADR-017: Development seed vs reporting seed
+
+- **Context:** P2 error analysis looked at individual adversarial calls from seed 7 to find
+  bugs (#9, #10). The fixes were general (checksum logic, redaction policy), but seed 7's
+  adversarial numbers are now slightly optimistic.
+- **Decision:** Seed 7 is the *development* seed. Final benchmarks (P6) use a fresh seed
+  that was never inspected, and report both.

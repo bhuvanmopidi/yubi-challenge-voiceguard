@@ -81,8 +81,32 @@ def luhn_check_digit(payload: str) -> str:
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+# Issuer prefix (IIN) ranges and the lengths each network issues. Luhn alone passes 1 in 10
+# random numbers; requiring a real network prefix + matching length cuts that sharply.
+_CARD_NETWORKS: tuple[tuple[tuple[int, int], int, frozenset[int]], ...] = (
+    ((4, 4), 1, frozenset({16, 19})),  # Visa (13-digit cards are no longer issued)
+    ((51, 55), 2, frozenset({16})),  # Mastercard
+    ((2221, 2720), 4, frozenset({16})),  # Mastercard 2-series
+    ((34, 34), 2, frozenset({15})),  # Amex
+    ((37, 37), 2, frozenset({15})),  # Amex
+    ((60, 60), 2, frozenset({16})),  # RuPay / Discover 6011
+    ((65, 65), 2, frozenset({16})),  # RuPay / Discover
+    ((81, 82), 2, frozenset({16})),  # RuPay
+    ((508, 508), 3, frozenset({16})),  # RuPay
+    ((36, 36), 2, frozenset({14})),  # Diners
+    ((38, 38), 2, frozenset({14})),  # Diners
+)
+
+
+def card_network_ok(digits: str) -> bool:
+    for (lo, hi), plen, lengths in _CARD_NETWORKS:
+        if len(digits) in lengths and lo <= int(digits[:plen]) <= hi:
+            return True
+    return False
+
+
 def card_valid(digits: str) -> bool:
-    return 13 <= len(digits) <= 19 and luhn_valid(digits)
+    return digits.isdigit() and card_network_ok(digits) and luhn_valid(digits)
 
 
 # ------------------------------------------------------------------------ PAN
@@ -109,7 +133,8 @@ def make_aadhaar_lookalike(rng: random.Random) -> str:
 
 
 def make_card(rng: random.Random) -> str:
-    payload = rng.choice("45") + "".join(str(rng.randint(0, 9)) for _ in range(14))
+    prefix = rng.choice(("4", f"5{rng.randint(1, 5)}", "60", "65"))  # Visa / MC / RuPay
+    payload = prefix + "".join(str(rng.randint(0, 9)) for _ in range(15 - len(prefix)))
     return payload + luhn_check_digit(payload)
 
 

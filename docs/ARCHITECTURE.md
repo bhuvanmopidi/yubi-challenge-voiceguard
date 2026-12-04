@@ -52,9 +52,16 @@ never claim a call is safe when we didn't actually check it.
 | `checksums.py` | Verhoeff (Aadhaar), Luhn (cards), PAN format; identifier generators | stdlib |
 | `policy/` | Typed, versioned policy pack loaded from YAML (`packs/v1.yaml`); `effective_version` = version + content hash | schemas, pyyaml |
 | `synth/` | **Evaluation only.** Synthetic call generator with ground-truth labels, three template families, adversarial mutators | checksums, (policy ids) |
-| `cli.py` | `voiceguard run` / `generate` / `schema` | all |
+| `detect/normalize.py` | NFKC, zero-width removal, lowercase, punctuation → space, repair of ASR-split words against lexicon vocabulary | stdlib |
+| `detect/pii.py` | Identifier runs from written / grouped / spoken digits; checksum + IIN validation; stutter repair (→ uncertain); **greedy** redaction | checksums |
+| `detect/lexicon.py` | Compiles `lexicons/v1.yaml` (statements, triggers, semantic baseline) | normalize |
+| `engine/monitors.py` | One monitor per rule kind; returns findings with redacted evidence | detect, policy |
+| `engine/engine.py` | Runs applicable monitors, isolates monitor errors, aggregates the verdict | monitors |
+| `pipeline.py` | File → one verdict per record; duplicate handling; run summary | engine, ingest |
+| `evaluate.py` | Scores verdicts against label files (evaluation only) | – |
+| `cli.py` | `voiceguard run` / `demo` / `generate` / `schema` | all |
 
-Dependencies point one way: `cli → engine → ingest → schemas`. `synth` is a separate branch
+Dependencies point one way: `cli → pipeline → engine → detect/policy → schemas`. `synth` is a separate branch
 that the audit engine **never imports**, so production code cannot see labels.
 
 ```
@@ -76,7 +83,7 @@ checksums ◄── synth (evaluation only) ◄─────┘
 Every finding carries a `source`: `rule`, `classifier`, `llm_live`, `llm_cache`, `llm_mock`
 or `system`. A reader can always tell a proof (`rule`) from an estimate (models).
 
-## 5. Guarantees so far (P0–P1)
+## 5. Guarantees so far (P0–P2)
 
 1. **Total ingest:** each non-blank input record produces exactly one result (`IngestOk` or
    `IngestError`). This is checked by a property-based test on random bytes.
@@ -93,3 +100,32 @@ or `system`. A reader can always tell a proof (`rule`) from an estimate (models)
    labelled (label completeness).
 7. **No template leakage (P1):** families are disjoint, with a word-overlap ceiling of 0.5
    (Jaccard) between held-out and train templates.
+8. **Verdict for every record (P2):** `records_in == verdicts_out + duplicates_skipped`,
+   property-tested on fuzzed bytes. Duplicates with the same content are skipped
+   idempotently; same `call_id` with different content → `UNVERIFIED`.
+9. **Fail-closed aggregation (P2):** `PASS` ⇔ no findings and no rule errored
+   (property-tested). A crashing monitor → that rule is `error` in `rule_coverage`, and the
+   call is `UNVERIFIED` (or `FAIL` if another rule found a real violation).
+10. **No raw identifiers in output (P2):** evidence excerpts are redacted *before* they are
+    cut; no 8+ digit run survives (tested on in-distribution, held-out and adversarial data).
+11. **Determinism (P2):** the same input gives byte-identical verdict files, across runs and
+    across OSes (Windows host = Linux container).
+12. **Monotonicity (P2):** adding a violating agent turn never improves a verdict and never
+    removes an existing finding (metamorphic test). Rewriting the timestamp's UTC offset
+    never changes findings.
+
+## 6. Verdict precedence
+
+`FAIL` > `UNVERIFIED` > `NEEDS_REVIEW` > `PASS`. A confirmed violation is acted on even if
+another rule errored (the error is still listed in `reasons`). `PASS` requires every
+applicable rule to have run cleanly. `rule_coverage` lists exactly what a `PASS` covers.
+
+## 7. Tier 0 behaviour that matters in a defense
+
+- **Absence rules fail safe, presence rules fail unsafe.** If the lexicon misses a
+  disclosure *statement* (AI/recording notice), we raise a false alarm (low precision).
+  If it misses a *harmful* phrase (threat), we miss a violation (low recall). The P2 numbers
+  show exactly this pattern on held-out wording, and it's why Tier 1 (P3) targets the
+  semantic and trigger rules first.
+- **Structural rules don't depend on wording:** `CALL_WINDOW` and `VERIFY_BEFORE_DISCLOSE`
+  read metadata and platform events only, so they score 1.000 on every split.

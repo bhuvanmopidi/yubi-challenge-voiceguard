@@ -212,3 +212,7 @@ class CallVerdict(BaseModel):
         default_factory=list, description="Why a call is UNVERIFIED (validation errors etc.)."
     )
     source_line: int | None = Field(default=None, description="1-based line in the input file.")
+    rule_coverage: dict[str, str] = Field(
+        default_factory=dict,
+        description="Per rule: 'checked', 'not_applicable' or 'error'. Proves what PASS covers.",
+    )

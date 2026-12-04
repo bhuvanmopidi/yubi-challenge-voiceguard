@@ -32,4 +32,7 @@ RUN uv sync --frozen
 # (a fixed non-root UID cannot write to a root-owned host directory on Linux).
 RUN mkdir -p /app/out
 
-CMD ["voiceguard", "run", "--input", "data/samples/calls.jsonl", "--out", "out"]
+# Default: end-to-end demo (samples + generated splits + scoring). For your own data:
+#   docker run --rm -v "$(pwd)/mydata:/data" -v "$(pwd)/out:/app/out" voiceguard \
+#       voiceguard run --input /data/calls.jsonl --out /app/out
+CMD ["voiceguard", "demo", "--out", "out"]

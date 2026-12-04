@@ -18,6 +18,9 @@ summarises the most significant ones.
 | 5 | P0 | **high** | Non-root container user could not write the `./out` bind mount on Linux |
 | 6 | P1 | **high** | "Held-out" templates included near-copies of train templates (leakage) |
 | 7 | P1 | medium | A ground-truth test checked the wrong thing (flagged customer-spoken PII) |
+| 8 | P2 | low | Scripted edit wrote NUL bytes into Python source (repeat of #4) |
+| 9 | P2 | **high** | "Stutter repair" claimed zero false positives; it multiplied them |
+| 10 | P2 | **critical** | Privacy leak: a repeated identifier was only half-redacted in verdict output |
 
 ---
 
@@ -111,3 +114,48 @@ summarises the most significant ones.
   generator never pass the Aadhaar checksum (500 seeds), and (b) a **label-completeness**
   test: every *agent* turn containing a checksum-valid identifier must be labelled
   `PII_EXPOSURE`. (b) is a stronger guarantee than the original test was meant to give.
+
+### #8: Scripted edit wrote NUL bytes into a source file (P2), a repeat of #4
+- **What was wrong:** The AI patched `policy/models.py` through a Python heredoc and wrote
+  `b"\0lexicons\0"`. The escaping went through two layers of quoting and produced real NUL
+  bytes in the source file. It broke its own process rule from #4.
+- **How found:** The file was reported as binary when re-read for verification.
+- **Fix:** Stripped the NULs and re-applied the change with the editor tool. The separator
+  is now a printable `"\n--- lexicons ---\n"`. Process rule, restated and now followed:
+  **any** text containing backslash escapes is edited with the editor tool, never through a
+  shell or heredoc. (Even writing this log entry through a heredoc mangled the escapes once.)
+
+### #9: Stutter repair "adds no false positives". It does (P2)
+- **What was wrong:** To handle ASR stutters ("four four five"), the AI's PII detector
+  retried each digit run with one repeated digit removed. Its docstring claimed that "the
+  checksum still has to pass, so this adds recall without adding false positives". The
+  maths says otherwise: each candidate is an independent ~1-in-10 chance of passing
+  Verhoeff or Luhn, so a stuttered 12-digit *ticket number* with three repeated digits had
+  roughly a 27% chance of becoming a confirmed "Aadhaar". Separately, the card check
+  accepted any 13–19-digit Luhn-valid number starting 2–6, so a stuttered 14-digit
+  reference number passed as a card.
+- **How found:** Error analysis of the first end-to-end run. All 3 PII false positives on
+  the adversarial split were stuttered reference numbers.
+- **Fix:** (1) A repaired match is now **uncertain** (`NEEDS_REVIEW`, confidence 0.5),
+  never a confirmed FAIL (ADR-015). (2) Repair works on repeated *words*, which is what an
+  ASR stutter actually is, not repeated digits. (3) Cards need Luhn + a real network prefix
+  (IIN) + that network's length; obsolete 13-digit Visa removed. The generator was updated
+  to issue real-prefix cards. Adversarial PII precision went from 0.969 to 1.000.
+- **Disclosure:** This analysis looked at test-split calls (seed 7). The fixes are general,
+  but that's why final numbers will use a fresh seed (ADR-017).
+
+### #10: Privacy leak: a repeated identifier was only half-redacted (P2), the most serious so far
+- **What was wrong:** Evidence excerpts were redacted by masking exactly the detected
+  identifier span. When ASR repeated a whole number ("529581967003 529581967003"), stutter
+  repair matched **one** copy, so only one copy was masked. The other appeared in clear text
+  in `verdicts.jsonl`: an audit tool leaking the PII it exists to protect.
+- **How found:** The invariant test `test_invariant_no_raw_identifier_in_any_verdict`, run
+  over the adversarial split, failed on the first run and printed the leaked excerpt.
+- **Fix:** Redaction no longer depends on the precise detector. It masks the whole token run
+  around any identifier, plus any run of ≥ 8 digits or PAN-shaped text, even if it fails
+  checksums (ADR-014: precise detection, greedy redaction). Regression tests:
+  `test_redaction_masks_stuttered_duplicate_identifiers`,
+  `test_redaction_is_greedier_than_detection`.
+- **Lesson:** Using one detector for two jobs with opposite error costs was the root
+  cause. Privacy guarantees need their own, more conservative mechanism, and an invariant
+  test over adversarial data, not just unit examples.

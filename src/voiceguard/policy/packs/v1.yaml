@@ -14,6 +14,7 @@
 # Regulatory references are summaries for engineering use, not legal advice.
 
 version: "2026.12-v1"
+lexicons: ../lexicons/v1.yaml   # detection vocabulary; hashed into the effective version
 
 rules:
   - id: CALL_WINDOW

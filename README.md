@@ -48,15 +48,28 @@ Tests inside the container: `docker build -t voiceguard . && docker run --rm voi
 
 | Goal | Command |
 |---|---|
-| Run locally without Docker | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
+| Full demo locally | `uv run voiceguard demo` |
+| Audit one file | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
 | Generate the labelled evaluation dataset (~5k calls, ~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-Outputs are written to `out/`:
+The default container command is `voiceguard demo`. In about 4 s (about 50 s including a
+clean build), it:
 
-- `verdicts.jsonl`: one `CallVerdict` per input record
-- `ingest_report.json`: counts of valid and rejected records, and why records were rejected
+1. audits the hand-written samples, including 8 malformed records → `UNVERIFIED`;
+2. generates the labelled evaluation splits (seed 7);
+3. audits every test split **without reading the labels**;
+4. scores the verdicts against the labels and prints recall/precision per rule and split.
+
+Outputs in `out/`:
+
+| Path | Content |
+|---|---|
+| `out/samples/*.verdicts.jsonl` | verdicts for `data/samples/` |
+| `out/verdicts/<split>.jsonl` | one `CallVerdict` per call, per test split |
+| `out/data/` | generated calls, labels (separate files), `manifest.json` |
+| `out/metrics.json` | per-rule TP/FP/FN/TN, precision, recall, F1, call-level scores |
 
 To run on your own data, mount it and pass `--input`:
 
@@ -119,7 +132,7 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 |---|---|---|
 | P0 | Repo, pinned deps, Docker, input contract, never-crash ingest | ✅ done |
 | P1 | Policy catalogue, synthetic call generator, adversarial mutators | ✅ done |
-| P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ⏳ |
+| P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ✅ done |
 | P3 | Tier 1 classifier, calibration, conformal thresholds, Tier 2 judge | ⏳ |
 | P4 | Batch runtime, idempotent store | ⏳ |
 | P5 | Invariant / property / metamorphic test suite | ⏳ |
@@ -141,7 +154,11 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 │   ├── schemas.py         input and output data contracts
 │   ├── ingest.py          file reading + validation (never raises on bad content)
 │   ├── checksums.py       Verhoeff / Luhn / PAN validators and generators
-│   ├── policy/            policy pack model + packs/v1.yaml (10 rules)
+│   ├── policy/            policy pack model + packs/v1.yaml (10 rules) + lexicons/v1.yaml
+│   ├── detect/            normalisation, PII detection + greedy redaction, lexicon matching
+│   ├── engine/            one monitor per rule kind + fail-closed verdict aggregation
+│   ├── pipeline.py        file → one verdict per record (duplicate handling, accounting)
+│   ├── evaluate.py        score verdicts against labels (evaluation only)
 │   ├── synth/             evaluation-only data generator (banks/, scenarios, mutators)
 │   └── cli.py             `voiceguard` command
 ├── tests/               unit, edge-case, property-based and invariant tests
