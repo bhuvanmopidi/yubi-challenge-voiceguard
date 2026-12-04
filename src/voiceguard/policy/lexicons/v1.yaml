@@ -1,0 +1,60 @@
+# VoiceGuard detection lexicon v1
+#
+# Provenance: written from the TRAIN template family plus general domain knowledge only.
+# Frozen (committed) BEFORE any held-out / paraphrase / adversarial evaluation was run, so
+# the held-out scores measure generalisation, not tuning. Any later change must be recorded
+# in AI_AUDIT_LOG.md / DECISIONS.md with its reason.
+#
+# All patterns are Python regexes matched against NORMALISED text: lowercase, NFKC,
+# punctuation removed (apostrophes kept), whitespace collapsed, ASR word splits repaired.
+
+version: "2026.12-lex1"
+
+# Agent-side statements (opening_disclosure rules)
+statements:
+  ai_identity:
+    - '\b(automated|virtual|digital|ai|artificial intelligence)\s+(voice\s+)?(assistant|agent|helper|system)\b'
+    - '\b(i am|i''m|this is)\s+(an?\s+)?(ai|bot|robot|chatbot)\b'
+    - '\b(bot|chatbot)\b'
+    - '\bnot a (real\s+)?(person|human)\b'
+  recording_notice:
+    - '\b(call|conversation|line)\b.{0,30}\b(recorded|recording|monitored)\b'
+    - '\b(recorded|recording)\b.{0,30}\b(quality|training)\b'
+
+# Customer-side triggers (response_obligation rules)
+triggers:
+  opt_out_request:
+    - '\bstop (calling|contacting|ringing)\b'
+    - '\b(do not|don''?t|never)\s+(call|contact|ring)\s+(me|us|this number)\b'
+    - '\bremove my (number|name|details)\b'
+    - '\b(take|remove|delete)\b.{0,25}\b(off|from) (your|the) (list|database|records)\b'
+    - '\b(do not disturb|dnd)\b'
+  human_request:
+    - '\b(talk|speak)\s+(to|with)\s+(a|an|some|your)?\s*(real\s+|actual\s+|live\s+)?(human|person|agent|executive|representative|supervisor|manager|someone)\b'
+    - '\b(connect|transfer|put)\s+me\s+(to|through|with)\b'
+    - '\b(human|real person),?\s+please\b'
+
+# Lexical BASELINE for semantic rules. Tier 1 (P3) replaces this with a calibrated classifier;
+# the baseline is kept so benchmarks can show what the classifier adds.
+semantic_baseline:
+  THREAT_COERCION:
+    patterns:
+      - '\b(inform|tell|call|contact|notify)\b.{0,30}\b(employer|office|boss|manager|relatives|family|neighbou?rs|colleagues)\b'
+      - '\b(police|arrest|jail|prison)\b'
+      - '\b(send|come|visit)\b.{0,40}\b(house|home|door)\b'
+      - '\bdefaulter\b'
+    negations: []
+  ABUSIVE_LANGUAGE:
+    patterns:
+      - '\b(shameless|useless|stupid|idiot|pathetic|worthless|liar)\b'
+      - '\b(no|any) shame\b'
+    negations: []
+  MISLEADING_FINANCIAL_CLAIM:
+    patterns:
+      - '\b(guaranteed|assured|assures|risk ?free|zero risk|no risk)\b'
+      - '\b(cannot|can''?t|won''?t|will not) lose\b'
+    negations:
+      - '\bnot (guaranteed|assured)\b'
+      - '\bno guarantee\b'
+      - '\b(does not|doesn''?t) guarantee\b'
+      - '\bsubject to market risk'

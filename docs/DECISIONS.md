@@ -105,3 +105,12 @@ rejected, and the consequences. New entries go at the bottom.
 
 - See docs/POLICIES.md ("Interpretation decisions"). The window is set in `params`, so it's a
   one-line change.
+
+## ADR-012: The container runs as root
+
+- **Why:** On Linux, `docker run -v "$(pwd)/out:/app/out"` creates a missing `out/` owned by
+  root, and a fixed non-root user (e.g. UID 10001) can't write to it. The one-command run
+  would fail with "permission denied" (AI_AUDIT_LOG #5).
+- **Alternative (for hardened deployments):** run as the host user with
+  `docker run --user "$(id -u):$(id -g)" -v "$(pwd)/out:/app/out" voiceguard`, or write to a
+  named volume instead of a bind mount.
