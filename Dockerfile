@@ -27,6 +27,7 @@ COPY src ./src
 COPY data ./data
 COPY tests ./tests
 COPY docs ./docs
+COPY SUBMISSION.md AI_AUDIT_LOG.md ./
 COPY models ./models
 RUN uv sync --frozen
 

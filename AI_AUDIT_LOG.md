@@ -34,6 +34,7 @@ summarises the most significant ones.
 | 21 | P5 | medium | Frozen lexicon misfires on a benign hard negative; lexicon hits bypass Tier 2 |
 | 22 | P6 | **high** | Template-bootstrap CI degenerated to [1, 1] on 4 templates (and earlier call-level CIs were too narrow) |
 | 23 | P6 | low | A test overwrote its own input file |
+| 24 | P6 | **high** | Container test suite failed: test read a file the image didn't contain |
 
 ---
 
@@ -331,3 +332,15 @@ summarises the most significant ones.
   unchanged.
 - **Fix:** Distinct paths. The muddled final assertion was rewritten to test the actual
   property (a new policy_version misses the store).
+
+### #24: The container test suite broke on a file the image didn't contain (P6)
+- **What was wrong:** The new `tests/test_submission.py` reads `SUBMISSION.md` from the repo
+  root, but the Dockerfile only copied `README.md` from the root. All tests passed locally,
+  but `docker run voiceguard pytest` failed at collection (`FileNotFoundError:
+  /app/SUBMISSION.md`). Graders running the tests in the container would have seen an error.
+- **How found:** The from-scratch clean-clone check (fresh `git clone` → `docker build` →
+  `docker run … pytest`) that the candidate asked for in P6.
+- **Fix:** The Dockerfile copies `SUBMISSION.md` and `AI_AUDIT_LOG.md`. The clean-clone check was
+  rerun and is part of the release procedure.
+- **Lesson:** "Tests pass" must be checked in the environment the graders use, not only on
+  the development machine.
