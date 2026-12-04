@@ -50,6 +50,7 @@ Tests inside the container: `docker build -t voiceguard . && docker run --rm voi
 |---|---|
 | Run locally without Docker | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
+| Generate the labelled evaluation dataset (~5k calls, ~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
 Outputs are written to `out/`:
@@ -108,14 +109,16 @@ number. Unknown extra fields are allowed and ignored.
 ```
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions and their
-trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md).
+trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
+[docs/POLICIES.md](docs/POLICIES.md). The evaluation data:
+[docs/DATASET.md](docs/DATASET.md).
 
 ### Build status
 
 | Phase | Scope | Status |
 |---|---|---|
 | P0 | Repo, pinned deps, Docker, input contract, never-crash ingest | ✅ done |
-| P1 | Policy catalogue, synthetic call generator, adversarial mutators | ⏳ |
+| P1 | Policy catalogue, synthetic call generator, adversarial mutators | ✅ done |
 | P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ⏳ |
 | P3 | Tier 1 classifier, calibration, conformal thresholds, Tier 2 judge | ⏳ |
 | P4 | Batch runtime, idempotent store | ⏳ |
@@ -137,6 +140,9 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md).
 ├── src/voiceguard/      the codebase
 │   ├── schemas.py         input and output data contracts
 │   ├── ingest.py          file reading + validation (never raises on bad content)
+│   ├── checksums.py       Verhoeff / Luhn / PAN validators and generators
+│   ├── policy/            policy pack model + packs/v1.yaml (10 rules)
+│   ├── synth/             evaluation-only data generator (banks/, scenarios, mutators)
 │   └── cli.py             `voiceguard` command
 ├── tests/               unit, edge-case, property-based and invariant tests
 ├── data/samples/        small hand-written example calls (valid and malformed)

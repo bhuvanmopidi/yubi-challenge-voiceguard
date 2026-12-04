@@ -49,10 +49,20 @@ never claim a call is safe when we didn't actually check it.
 |---|---|---|
 | `schemas.py` | Pydantic models for input (`Call`, `Turn`, `Event`, `CallMetadata`) and output (`CallVerdict`, `Finding`, `Evidence`) | pydantic, zoneinfo |
 | `ingest.py` | Read `.jsonl` or `.json`, parse, validate, hash; **never raises** on content | schemas |
-| `cli.py` | `voiceguard run` / `voiceguard schema` | ingest, schemas |
+| `checksums.py` | Verhoeff (Aadhaar), Luhn (cards), PAN format; identifier generators | stdlib |
+| `policy/` | Typed, versioned policy pack loaded from YAML (`packs/v1.yaml`); `effective_version` = version + content hash | schemas, pyyaml |
+| `synth/` | **Evaluation only.** Synthetic call generator with ground-truth labels, three template families, adversarial mutators | checksums, (policy ids) |
+| `cli.py` | `voiceguard run` / `generate` / `schema` | all |
 
-Dependencies point one way: `cli → engine → ingest → schemas`. The schemas import nothing
-from the project.
+Dependencies point one way: `cli → engine → ingest → schemas`. `synth` is a separate branch
+that the audit engine **never imports**, so production code cannot see labels.
+
+```
+schemas ◄── ingest ◄── (engine, P2) ◄── cli
+   ▲                        │               │
+   └────── policy ◄─────────┘               │
+checksums ◄── synth (evaluation only) ◄─────┘
+```
 
 ## 4. Verdict semantics
 
@@ -66,7 +76,7 @@ from the project.
 Every finding carries a `source`: `rule`, `classifier`, `llm_live`, `llm_cache`, `llm_mock`
 or `system`. A reader can always tell a proof (`rule`) from an estimate (models).
 
-## 5. Guarantees so far (P0)
+## 5. Guarantees so far (P0–P1)
 
 1. **Total ingest:** each non-blank input record produces exactly one result (`IngestOk` or
    `IngestError`). This is checked by a property-based test on random bytes.
@@ -75,3 +85,11 @@ or `system`. A reader can always tell a proof (`rule`) from an estimate (models)
 3. **Stable content hash:** the same logical record (in any key order) gets the same
    `input_sha256`. This will back idempotency and caching later.
 4. **Schema/doc parity:** the published JSON Schema always matches the code (enforced by a test).
+5. **Labels can't leak into the audit:** labels are written to separate files, and the
+   engine never imports `synth`.
+6. **Ground-truth integrity (P1):** every generated call passes the input contract. Label
+   evidence points at real turns of the right speaker. The calling-window label is
+   recomputed independently in tests. Every agent turn with a checksum-valid identifier is
+   labelled (label completeness).
+7. **No template leakage (P1):** families are disjoint, with a word-overlap ceiling of 0.5
+   (Jaccard) between held-out and train templates.

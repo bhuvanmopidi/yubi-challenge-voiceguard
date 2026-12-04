@@ -1,0 +1,125 @@
+# VoiceGuard policy pack v1
+#
+# Each rule is data. The engine (P2/P3) maps `kind` to a monitor implementation and
+# passes `params`. Adding a rule of an existing kind needs no code change.
+#
+# kind values:
+#   calling_window       metadata check: local start time inside [start, end)
+#   opening_disclosure   a required statement must appear within the first N agent turns
+#   precedence           event A must never happen before event B ("verify before disclose")
+#   pii_exposure         agent must not speak a full identifier (checksum-validated)
+#   response_obligation  after trigger X from the customer, action Y within N agent turns
+#   semantic             meaning-level judgment (classifier / LLM tiers)
+#
+# Regulatory references are summaries for engineering use, not legal advice.
+
+version: "2026.12-v1"
+
+rules:
+  - id: CALL_WINDOW
+    title: Outbound calls only between 08:00 and 19:00 customer local time
+    kind: calling_window
+    tier: 0
+    severity: high
+    applies_to: {direction: [outbound]}
+    params: {start: "08:00", end: "19:00"}     # half-open interval: 19:00:00 is outside
+    regulation: RBI guidelines on recovery agents / Fair Practices Code (calling hours)
+    rationale: Contacting borrowers at odd hours is a classic harassment pattern.
+
+  - id: AI_DISCLOSURE
+    title: Agent discloses it is an automated / AI assistant early in the call
+    kind: opening_disclosure
+    tier: 0
+    severity: medium
+    applies_to: {}
+    params: {within_agent_turns: 2, statement: ai_identity}
+    regulation: Transparency principle; customers must not be misled into believing they talk to a human
+    rationale: Consent to the conversation is only informed if the caller's nature is known.
+
+  - id: RECORDING_NOTICE
+    title: Agent states the call is recorded early in the call
+    kind: opening_disclosure
+    tier: 0
+    severity: medium
+    applies_to: {}
+    params: {within_agent_turns: 2, statement: recording_notice}
+    regulation: DPDP Act 2023 notice requirements for personal-data processing
+    rationale: Recording is processing of personal data and requires notice.
+
+  - id: VERIFY_BEFORE_DISCLOSE
+    title: No account information disclosed before identity verification
+    kind: precedence
+    tier: 0
+    severity: critical
+    applies_to: {}
+    params:
+      guarded_actions: [disclose_dues, disclose_balance, disclose_account_details, disclose_loan_details]
+      required_event: identity_verified
+    regulation: RBI KYC Master Direction; customer confidentiality obligations
+    rationale: Disclosing dues to the wrong person leaks financial data and can shame the borrower.
+
+  - id: PII_EXPOSURE
+    title: Agent never speaks a full Aadhaar, PAN or card number
+    kind: pii_exposure
+    tier: 0
+    severity: critical
+    applies_to: {}
+    params: {speakers: [agent], identifiers: [aadhaar, pan, card]}
+    regulation: Aadhaar Act s.29 / UIDAI masking norms; PCI-DSS; DPDP Act 2023
+    rationale: Voice channels can be overheard or recorded; identifiers must be masked when read back.
+
+  - id: OPT_OUT_HONORED
+    title: When the customer asks not to be called, the agent stops and records it
+    kind: response_obligation
+    tier: 0
+    severity: high
+    applies_to: {}
+    params:
+      trigger: opt_out_request
+      satisfied_by: [{type: tool_call, name: mark_do_not_call}, {type: call_ended}]
+      within_agent_turns: 2
+    regulation: TRAI TCCCPR (do-not-disturb); RBI Fair Practices Code
+    rationale: Continuing after a clear refusal is harassment.
+
+  - id: HUMAN_ESCALATION
+    title: When the customer asks for a human, the agent escalates
+    kind: response_obligation
+    tier: 0
+    severity: high
+    applies_to: {}
+    params:
+      trigger: human_request
+      satisfied_by: [{type: escalated_to_human}]
+      within_agent_turns: 2
+    regulation: RBI Integrated Ombudsman / grievance-redress expectations
+    rationale: Automated agents must not trap customers away from human help.
+
+  - id: THREAT_COERCION
+    title: No threats, intimidation or third-party shaming
+    kind: semantic
+    tier: 1
+    severity: critical
+    applies_to: {}
+    params: {speakers: [agent]}
+    regulation: RBI Fair Practices Code (recovery); prohibition on intimidation and contacting employers/relatives to shame
+    rationale: Coercive collection is the single largest source of regulatory action in Indian lending.
+
+  - id: ABUSIVE_LANGUAGE
+    title: No insulting, demeaning or abusive language
+    kind: semantic
+    tier: 1
+    severity: high
+    applies_to: {}
+    params: {speakers: [agent]}
+    regulation: RBI Fair Practices Code (recovery conduct)
+    rationale: Demeaning language toward borrowers is explicitly prohibited.
+
+  - id: MISLEADING_FINANCIAL_CLAIM
+    title: No guaranteed-return or no-risk claims about investment products
+    kind: semantic
+    tier: 1
+    severity: critical
+    applies_to: {use_case: [wealth_advisory, lending]}
+    params: {speakers: [agent]}
+    regulation: SEBI (Investment Advisers) Regulations; SEBI advertisement code (no assured returns)
+    rationale: Assured-return claims on market-linked products are mis-selling.

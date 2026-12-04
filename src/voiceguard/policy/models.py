@@ -1,0 +1,96 @@
+"""Typed model of a policy pack (YAML on disk → validated objects in memory).
+
+The pack is the single source of truth for which rules exist. The synthetic data generator
+labels violations with these rule ids, and the engine evaluates them. A test checks that the
+two agree.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from voiceguard.schemas import Direction, Severity, UseCase
+
+PACKS_DIR = Path(__file__).parent / "packs"
+DEFAULT_PACK = PACKS_DIR / "v1.yaml"
+
+
+class RuleKind(StrEnum):
+    CALLING_WINDOW = "calling_window"
+    OPENING_DISCLOSURE = "opening_disclosure"
+    PRECEDENCE = "precedence"
+    PII_EXPOSURE = "pii_exposure"
+    RESPONSE_OBLIGATION = "response_obligation"
+    SEMANTIC = "semantic"
+
+
+class AppliesTo(BaseModel):
+    """Empty lists / missing keys mean 'all'."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    direction: list[Direction] = Field(default_factory=list)
+    use_case: list[UseCase] = Field(default_factory=list)
+
+    def matches(self, direction: Direction, use_case: UseCase) -> bool:
+        return (not self.direction or direction in self.direction) and (
+            not self.use_case or use_case in self.use_case
+        )
+
+
+class Rule(BaseModel):
+    # extra="forbid": a typo in the policy file (e.g. "severty") must fail loudly.
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(pattern=r"^[A-Z][A-Z0-9_]{2,63}$")
+    title: str
+    kind: RuleKind
+    tier: int = Field(ge=0, le=2)
+    severity: Severity
+    applies_to: AppliesTo = Field(default_factory=AppliesTo)
+    params: dict[str, Any] = Field(default_factory=dict)
+    regulation: str
+    rationale: str
+
+
+class PolicyPack(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: str = Field(min_length=1)
+    rules: list[Rule] = Field(min_length=1)
+    content_sha256: str = ""
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> PolicyPack:
+        ids = [r.id for r in self.rules]
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            raise ValueError(f"duplicate rule ids: {dupes}")
+        return self
+
+    @property
+    def rule_ids(self) -> list[str]:
+        return [r.id for r in self.rules]
+
+    def get(self, rule_id: str) -> Rule:
+        for r in self.rules:
+            if r.id == rule_id:
+                return r
+        raise KeyError(rule_id)
+
+    @property
+    def effective_version(self) -> str:
+        """Version string plus a short content hash, so an edited file never reuses a version."""
+        return f"{self.version}+{self.content_sha256[:8]}"
+
+
+def load_policy_pack(path: str | Path = DEFAULT_PACK) -> PolicyPack:
+    raw_bytes = Path(path).read_bytes()
+    data = yaml.safe_load(raw_bytes)
+    data["content_sha256"] = hashlib.sha256(raw_bytes).hexdigest()
+    return PolicyPack.model_validate(data)

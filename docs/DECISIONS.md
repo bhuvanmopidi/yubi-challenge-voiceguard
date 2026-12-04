@@ -57,3 +57,51 @@ rejected, and the consequences. New entries go at the bottom.
 - **Decision:** `started_at` must include an offset. The window is checked in
   `customer_timezone` (IANA, default `Asia/Kolkata`). We bundle the `tzdata` package because
   Windows and slim containers don't ship a timezone database.
+
+## ADR-007: Rules are data, grouped into a small set of *kinds*
+
+- **Context:** The brief disqualifies hardcoded logic. Policies change more often than code.
+- **Decision:** A YAML policy pack lists the rules. Each rule has a `kind` (`calling_window`,
+  `opening_disclosure`, `precedence`, `pii_exposure`, `response_obligation`, `semantic`) and
+  `params`. The engine implements one monitor per *kind*, not one per rule.
+  `effective_version = version + sha256[:8]` of the file, so an edited pack can never reuse an
+  old version, which matters for idempotency keys.
+- **Rejected:** one Python function per rule (doesn't scale, every policy change needs a code
+  change); a full temporal-logic language (too much to build and defend in 2.5 days; our six
+  kinds are the patterns that actually appear in this domain's regulations).
+- **Consequence:** `extra="forbid"` on rules: a typo in the policy file fails loudly at load.
+
+## ADR-008: Synthetic data with labels known by construction
+
+- **Context:** No public labelled corpus exists. Labelling with an LLM would make the
+  evaluation circular if we also use an LLM judge.
+- **Decision:** Scripted scenarios decide the ground truth first, then render text. Labels
+  are written to separate files the engine never reads.
+- **Trade-off:** Scripted conversations are cleaner than real ones, so scores are an upper
+  bound. That's why we add held-out families, LLM paraphrases and adversarial mutators, and
+  report the gap.
+
+## ADR-009: Three template families with automated leakage guards
+
+- **Decision:** `train` is the only family used to build detectors. `heldout` (written
+  separately in different styles) and `paraphrase_llm` (LLM rewordings) are only used for
+  evaluation. Tests enforce exact disjointness and a Jaccard ceiling of 0.5.
+- **Why both held-out kinds:** `heldout` tests new *phrasing styles* (Hinglish, indirect
+  threats). `paraphrase_llm` tests *the same meaning in new words*, which isolates how much
+  we depend on the exact wording.
+
+## ADR-010: PII detection anchored on checksums
+
+- **Decision:** An identifier is PII only if it passes its checksum or format check (Verhoeff
+  for Aadhaar, Luhn for cards, PAN structure). Generator and detector share `checksums.py`.
+- **Why:** A random 12-digit number passes Verhoeff only 1 time in 10, so ticket and reference
+  numbers stop causing false alarms. Verhoeff also catches every single-digit error and every
+  adjacent swap (property-tested), so a mistyped or misheard Aadhaar isn't a real one.
+- **Shared-code concern:** If the checksum code were wrong, generator and detector would agree
+  on the same wrong answer. That's why the checksums are tested against published reference
+  values and mathematical properties, not just against the generator.
+
+## ADR-011: Calling window is half-open `[08:00, 19:00)` in customer local time, outbound only
+
+- See docs/POLICIES.md ("Interpretation decisions"). The window is set in `params`, so it's a
+  one-line change.

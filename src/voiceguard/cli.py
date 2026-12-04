@@ -71,6 +71,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_generate(args: argparse.Namespace) -> int:
+    from voiceguard.synth import write_dataset  # evaluation-only dependency, imported lazily
+
+    manifest = write_dataset(args.out, base_seed=args.seed, scale=args.scale, splits=args.splits)
+    for name, info in manifest["splits"].items():
+        print(
+            f"[voiceguard] {name:17s} calls={info['n_calls']:5d}  "
+            f"with_violation={info['calls_with_violation']:5d}  families={info['families']}"
+        )
+    print(f"[voiceguard] wrote {Path(args.out) / 'manifest.json'}")
+    return 0
+
+
 def cmd_schema(_: argparse.Namespace) -> int:
     print(json.dumps(Call.model_json_schema(), indent=2, sort_keys=True))
     return 0
@@ -84,6 +97,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--input", default="data/samples/calls.jsonl")
     run.add_argument("--out", default="out")
     run.set_defaults(func=cmd_run)
+
+    gen = sub.add_parser("generate", help="generate labelled synthetic evaluation splits")
+    gen.add_argument("--out", default="out/data")
+    gen.add_argument("--seed", type=int, default=7)
+    gen.add_argument("--scale", type=float, default=1.0, help="multiply default split sizes")
+    gen.add_argument("--splits", nargs="*", default=None, help="subset of splits (default: all)")
+    gen.set_defaults(func=cmd_generate)
 
     schema = sub.add_parser("schema", help="print the input JSON Schema")
     schema.set_defaults(func=cmd_schema)

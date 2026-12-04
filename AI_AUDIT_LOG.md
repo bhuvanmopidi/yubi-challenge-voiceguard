@@ -16,6 +16,8 @@ summarises the most significant ones.
 | 3 | P0 | low | JSON error column was always reported as `col 1` |
 | 4 | P0 | low | A shell `sed` edit produced a syntax error |
 | 5 | P0 | **high** | Non-root container user could not write the `./out` bind mount on Linux |
+| 6 | P1 | **high** | "Held-out" templates included near-copies of train templates (leakage) |
+| 7 | P1 | medium | A ground-truth test checked the wrong thing (flagged customer-spoken PII) |
 
 ---
 
@@ -79,3 +81,33 @@ summarises the most significant ones.
   standard). The trade-off is a small loss of container hardening, in exchange for the
   one-command run working on every host. In production we'd use a writable named volume or
   `--user $(id -u):$(id -g)` instead.
+
+### #6: "Held-out" templates leaked train wording (P1), significant for the overfitting claim
+- **What was wrong:** The AI wrote the `heldout` and `paraphrase_llm` banks, described them as
+  independent of `train`, and they weren't entirely:
+  - `paraphrase_llm.c_confirm_name: "That's me, yes."` is the train sentence
+    `"Yes, that's me."` reordered (word-set overlap 1.0);
+  - `heldout.c_give_id: "Here it is: {pii}."` vs train `"It is {pii}."` (overlap 0.67);
+  - `"What's this about?"` appeared word for word in **both** held-out families;
+  - five more pairs had overlap of 0.45–0.6 (e.g. `"Are you a machine?"` vs `"Are you a robot?"`).
+  Left in place, these would have inflated held-out scores, the exact overfitting the brief
+  penalises and the candidate had explicitly warned about.
+- **How found:** We wrote leakage-guard tests *before* trusting the banks: no exact
+  duplicates across families, and a word-set Jaccard ceiling against train templates in the
+  same slot. Three tests failed on the first run.
+- **Fix:** Rewrote all 8 offending templates (every pair above 0.45, not just the ones over
+  the threshold), then **tightened** the ceiling from 0.6 to 0.5 so it keeps a safety margin.
+- **Lesson:** "I wrote these separately" isn't evidence. The separation has to be measured,
+  and the measurement has to run in CI.
+
+### #7: A ground-truth test checked the wrong thing (P1)
+- **What was wrong:** The AI's first test for the reference-number hard negative scanned
+  *every* turn of a call for a checksum-valid 12-digit number. It failed on a call where the
+  **customer** read out their own (valid) Aadhaar, which is legitimate and correctly unlabelled.
+  The generator was right; the test's assumption was wrong.
+- **How found:** The test failed. We inspected the failing number and traced it to a customer
+  turn instead of loosening the assertion.
+- **Fix:** Replaced it with two sharper tests: (a) reference numbers from the context
+  generator never pass the Aadhaar checksum (500 seeds), and (b) a **label-completeness**
+  test: every *agent* turn containing a checksum-valid identifier must be labelled
+  `PII_EXPOSURE`. (b) is a stronger guarantee than the original test was meant to give.
