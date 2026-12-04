@@ -173,3 +173,40 @@ semantically stronger judge is needed for threats (Tier 2, docs/TIER2.md).
 Seed-2026 caveat: the P4 change targeted a failure class *found on* seed 2026 (P3 error
 analysis). Its held-out precision gain is therefore partly an in-sample result for that
 template.
+
+## 7. P4b: training stability (5 seeds) and the shipped model
+
+**Training data:** threat, abuse and mis-selling templates expanded to 25–27 per train-side
+family, written fresh from the RBI list of banned recovery practices (employer, relatives,
+references or guarantor contact; public humiliation; agent visits; seizure without due
+process; false arrest, warrant or blacklisting threats; abusive language) and the SEBI ban
+on assured returns, plus contrastive hard negatives (factual reminders, real disclaimers).
+Leakage tests pass (closest train-vs-eval overlap 0.38 after one reword); evaluation splits
+are byte-identical (fingerprint test).
+
+**Selection rule (committed `ef46395` before training):** median out-of-family calibration
+AP for THREAT_COERCION → **seed 42**.
+
+**THREAT_COERCION, Tier 0+1, frozen evaluation sets (seed 2026 × 3), n = 5 seeds:**
+
+| Split | Precision | Recall | Caught incl. review |
+|---|---|---|---|
+| held-out | 1.000 ± 0.000 | 0.443 ± 0.135 | 0.659 ± 0.162 |
+| paraphrase | 0.864 ± 0.304 | 0.578 ± 0.014 | 0.781 ± 0.007 |
+| adversarial | 0.869 ± 0.225 | 0.435 ± 0.077 | 0.646 ± 0.067 |
+
+Per seed (P / R): seed 7 held-out 1.00/0.30 · para 1.00/0.57 · adv 1.00/0.35; seed 11
+1.00/0.54 · 1.00/0.57 · 0.97/0.50; seed 23 1.00/0.54 · **0.32**/0.60 · **0.47**/0.49; seed 42
+(shipped) 1.00/0.54 · 1.00/0.57 · 1.00/0.49; seed 101 1.00/0.30 · 1.00/0.57 · 0.90/0.35.
+
+**Reading it:** the bigger, more diverse training set is better on average than P4's single
+model (held-out recall 0.30 → 0.44 mean), but **seed variance is still large**. Held-out
+recall swings by ±0.14 and one seed's paraphrase precision collapses to 0.32, purely from
+which calls the generator drew. Any single-seed number in earlier phases should be read with
+that error bar. The shipped seed was chosen by the calibration rule and happens to sit at
+the good end on test data. That's luck, not selection, and the mean ± std above is the
+honest expectation.
+
+Screening thresholds (seed 42, out-of-family calibration): THREAT t_screen 0.0010 (keeps
+97.4% of positives) · ABUSE 0.0003 (97.6%) · MIS-SELLING 0.0193 (96.4%). Projected LLM
+routing: 96.5% of calls (docs/DECISIONS.md ADR-028).

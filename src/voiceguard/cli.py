@@ -161,10 +161,29 @@ def cmd_schema(_: argparse.Namespace) -> int:
 def cmd_llm_record(args: argparse.Namespace) -> int:
     from voiceguard.tier2.record import record
 
-    rep = record(Path(args.work), args.dry_run, args.cap)
+    test_splits = ("test_id", "test_heldout", "test_paraphrase", "test_adversarial")
+    datasets = []
+    for spec in args.datasets.split(","):  # "seed:scale", in priority order
+        seed, scale = spec.split(":")
+        splits = test_splits[1:] if seed == "2026" else test_splits  # report set vs demo set
+        datasets.append((int(seed), float(scale), splits))
+    rep = record(Path(args.work), args.dry_run, args.cap, args.workers, tuple(datasets))
     for k, v in rep.items():
         print(f"[voiceguard] {k:30s} {v}")
     return 1 if rep["errors"] else 0
+
+
+def cmd_train_seeds(args: argparse.Namespace) -> int:
+    from voiceguard.tier1.seeds import run
+
+    rep = run(Path(args.work), DEFAULT_MODEL_DIR if args.ship else None)
+    print(f"\nTHREAT_COERCION, Tier 0+1, seeds {rep['seeds']} (mean ± std, n={len(rep['seeds'])})")
+    for sp, m in rep["mean_std"].items():
+        print(f"  {sp:17s} " + "  ".join(
+            f"{k}={v['mean']:.3f}±{v['std']:.3f}" for k, v in m.items()))  # fmt: skip
+    shipped = "  -> copied to models/tier1; update PINNED_MODEL_SHA256" if args.ship else ""
+    print(f"chosen seed (rule: {rep['rule']}): {rep['chosen_seed']}{shipped}")
+    return 0
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -210,7 +229,18 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--dry-run", type=int, default=None, metavar="N", help="judge only N calls")
     rec.add_argument("--cap", type=float, default=2.0, help="hard budget cap in USD (total)")
     rec.add_argument("--work", default="out/llm_record")
+    rec.add_argument("--workers", type=int, default=8, help="parallel API calls")
+    rec.add_argument(
+        "--datasets",
+        default="2026:1,7:1",
+        help="seed:scale list in priority order (2026 = report set, 7 = demo)",
+    )
     rec.set_defaults(func=cmd_llm_record)
+
+    ts = sub.add_parser("train-seeds", help="5-seed stability study + median-seed selection")
+    ts.add_argument("--work", default="out/seeds")
+    ts.add_argument("--ship", action="store_true", help="copy the chosen model to models/tier1")
+    ts.set_defaults(func=cmd_train_seeds)
 
     cmp_ = sub.add_parser("compare", help="Tier 0+1 vs Tier 0+1+2 on a labelled seed")
     cmp_.add_argument("--seed", type=int, default=2026)

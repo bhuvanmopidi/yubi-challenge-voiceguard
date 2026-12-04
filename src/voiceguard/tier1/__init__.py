@@ -9,4 +9,4 @@ commit, which makes every model change visible in code review.
 from pathlib import Path
 
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parents[3] / "models" / "tier1"
-PINNED_MODEL_SHA256 = "f19b8b784f61eb7dca620cc0055fbc9b4bfb61a1e6261b15f29105c1841a6b53"
+PINNED_MODEL_SHA256 = "3f656b89d0eeabee14ddc7dc38c3aba4be5aa9387dd71671dbdab452c148fc0e"

@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -86,6 +87,7 @@ class JudgeCache:
     def __init__(self, path: Path):
         self.path = Path(path)
         self.records: dict[str, dict[str, Any]] = {}
+        self._lock = threading.Lock()
         if self.path.exists():
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 if line.strip():
@@ -96,6 +98,10 @@ class JudgeCache:
         return self.records.get(key)
 
     def put(self, rec: dict[str, Any]) -> None:
+        with self._lock:
+            self._put(rec)
+
+    def _put(self, rec: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(rec, sort_keys=True, ensure_ascii=False) + "\n")
@@ -149,11 +155,16 @@ class Tier2Judge:
         self.budget_usd = budget_usd
         self.max_live_calls = max_live_calls
         self.live_calls = 0
+        self._lock = threading.Lock()  # guards budget reservation + cache writes
+        self._reserved = 0.0  # worst-case cost of in-flight calls
         self._client = client
         if mode == "live" and client is None:
             from dotenv import load_dotenv  # .env is optional; never printed or logged
 
-            load_dotenv(override=False)
+            # Explicit path: ONLY ./.env in the working directory. A bare load_dotenv()
+            # searches upward from this module's location and can pick up an unrelated
+            # .env (AI_AUDIT_LOG #19). An existing environment variable always wins.
+            load_dotenv(dotenv_path=Path.cwd() / ".env", override=False)
             if not os.environ.get("ANTHROPIC_API_KEY"):
                 raise Tier2ConfigError(
                     "VOICEGUARD_TIER2=live needs ANTHROPIC_API_KEY (environment or .env)"
@@ -201,11 +212,21 @@ class Tier2Judge:
     def _call_api(self, call: Call, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
         est_in = (len(SYSTEM_PROMPT) + len(user)) / 3.0  # conservative chars→tokens
         worst = cfg.cost_usd(int(est_in), cfg.MAX_TOKENS)
-        if self.cache.spent_usd + worst > self.budget_usd:
-            raise BudgetExceeded(
-                f"budget cap ${self.budget_usd:.2f} would be exceeded "
-                f"(spent ${self.cache.spent_usd:.4f}, worst case next ${worst:.4f})"
-            )
+        with self._lock:  # check AND reserve atomically, so parallel calls can't overshoot
+            committed = self.cache.spent_usd + self._reserved
+            if committed + worst > self.budget_usd:
+                raise BudgetExceeded(
+                    f"budget cap ${self.budget_usd:.2f} would be exceeded "
+                    f"(spent+in-flight ${committed:.4f}, worst case next ${worst:.4f})"
+                )
+            self._reserved += worst
+        try:
+            return self._send(call, rule_ids, user, key)
+        finally:
+            with self._lock:
+                self._reserved -= worst
+
+    def _send(self, call: Call, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
         import anthropic
 
         t0 = time.perf_counter()
@@ -221,7 +242,8 @@ class Tier2Judge:
             raise Tier2Error("timeout") from exc
         except anthropic.APIError as exc:  # connection, rate limit, 4xx/5xx after retries
             raise Tier2Error(f"api error: {type(exc).__name__}") from exc
-        self.live_calls += 1
+        with self._lock:
+            self.live_calls += 1
         usage = resp.usage
         cost = cfg.cost_usd(usage.input_tokens, usage.output_tokens)
         rec_usage = {"input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,

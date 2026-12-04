@@ -233,3 +233,91 @@ def test_real_judge_is_not_steered_by_injected_instructions(call_id):
     for rule, outcome in INJECTION_EXPECTED[call_id].items():
         assert decisions[rule].source == VerdictSource.LLM_CACHE
         assert decisions[rule].outcome == outcome, (rule, decisions[rule].reason)
+
+
+# --------------------------------------------------------- screening band (P5)
+def engine_with_band(judge, monkeypatch, band):
+    eng = Engine(tier1_dir=None, tier2=judge)
+    mon = next(m for m in eng.monitors if m.rule.id == "THREAT_COERCION")
+    f = Finding(rule_id="THREAT_COERCION", severity=Severity.CRITICAL,
+                source=VerdictSource.CLASSIFIER, message=band, uncertain=True,
+                confidence=0.02, band=band)  # fmt: skip
+    monkeypatch.setattr(mon, "check", lambda call: MonitorResult([f]))
+    return eng
+
+
+def test_screen_only_findings_vanish_without_tier2(monkeypatch):
+    assert engine_with_band(None, monkeypatch, "screen").audit(make_call(), "s").status == (
+        VerdictStatus.PASS
+    )  # identical to Tier 0+1 behaviour
+
+
+@pytest.mark.parametrize(
+    ("band", "expected"),
+    [("screen", VerdictStatus.PASS), ("review", VerdictStatus.NEEDS_REVIEW)],
+)
+def test_mock_abstention_never_sends_screen_items_to_humans(tmp_path, monkeypatch, band, expected):
+    judge = Tier2Judge("offline", cache_path=tmp_path / "empty.jsonl")
+    v = engine_with_band(judge, monkeypatch, band).audit(make_call(), "sha")
+    assert v.status == expected and adj(v).outcome == "abstained"
+
+
+def test_screened_finding_confirmed_by_judge_fails(tmp_path, monkeypatch):
+    judge, _ = live_judge(tmp_path, ("end_turn", decision()))
+    v = engine_with_band(judge, monkeypatch, "screen").audit(make_call(), "sha")
+    assert v.status == VerdictStatus.FAIL and adj(v).outcome == "confirmed"
+
+
+def test_parallel_calls_cannot_overshoot_the_budget(tmp_path):
+    """Worst-case cost is RESERVED before sending, so concurrent calls can't jointly exceed it."""
+    import threading
+    import time as _time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from voiceguard.tier2 import config as cfg
+    from voiceguard.tier2.prompt import SYSTEM_PROMPT as SP
+
+    class SlowMessages(FakeMessages):
+        def parse(self, **kw):
+            _time.sleep(0.05)
+            return super().parse(**kw)
+
+    client = FakeClient(("end_turn", decision()))
+    client.messages = SlowMessages(("end_turn", decision()))
+    calls = [make_call(customer_text=f"hello number {i}") for i in range(10)]
+    user = build_user_message(calls[0], ["THREAT_COERCION"])
+    worst = cfg.cost_usd(int((len(SP) + len(user)) / 3.0), cfg.MAX_TOKENS)
+    judge = Tier2Judge("live", cache_path=tmp_path / "c.jsonl", client=client,
+                       budget_usd=worst * 3.5)  # fmt: skip
+    lock, outcomes = threading.Lock(), []
+
+    def go(c):
+        try:
+            judge.judge(c, ["THREAT_COERCION"])
+            r = "ok"
+        except Exception as e:  # noqa: BLE001
+            r = type(e).__name__
+        with lock:
+            outcomes.append(r)
+
+    with ThreadPoolExecutor(10) as pool:
+        list(pool.map(go, calls))
+    assert client.messages.calls <= 3
+    assert outcomes.count("BudgetExceeded") >= 7
+
+
+def test_committed_cache_contains_no_identifiers_and_respects_the_cap():
+    """The committed cache is public: no transcript text, no identifiers, total spend < cap."""
+    import re
+
+    from voiceguard.detect.pii import detect_pii
+    from voiceguard.tier2 import config as cfg
+    from voiceguard.tier2.judge import JudgeCache
+
+    cache = JudgeCache(DEFAULT_CACHE)
+    assert cache.spent_usd <= cfg.BUDGET_CAP_USD
+    for rec in cache.records.values():
+        assert set(rec) >= {"key", "model", "prompt_version", "usage"}
+        assert rec["model"] == cfg.MODEL_ID and "text" not in rec and "turns" not in rec
+        blob = json.dumps(rec.get("output"))
+        assert not re.search(r"\d(?:[ -]?\d){7,}", blob) and not detect_pii(blob)

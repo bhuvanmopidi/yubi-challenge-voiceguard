@@ -28,6 +28,8 @@ summarises the most significant ones.
 | 15 | P3 | medium | A statistical guarantee was tested as if it held on every single draw: flaky test |
 | 16 | P4 | **high** | Model hash changed on every retrain (time + set order in pickle); P3 claim corrected |
 | 17 | P4 | low | Unreadable `if True:` scaffolding in a refactor (rewritten) |
+| 18 | P4b | medium | Helper inserted mid-class turned a method into a dead nested function |
+| 19 | P4b | **high** | `load_dotenv()` searched upward and loaded the real key into the test process |
 
 ---
 
@@ -255,3 +257,29 @@ summarises the most significant ones.
 - **How found:** Read back before running.
 - **Fix:** Rewrote `pipeline.py` cleanly (a small `_Run` class with `verdict_for`/`process`).
   The behaviour is covered by the existing accounting fuzz test.
+
+### #18: A helper function inserted inside a class silently deleted a method (P4b)
+- **What was wrong:** To add the LLM-routing projection, the AI inserted a module-level
+  function `_llm_routing_rate` *between* two methods of `TurnClassifier`. Python then parsed
+  the following, still-indented `def save(self, ...)` as a function nested inside the new
+  helper (after its `return`). So `TurnClassifier.save` stopped existing, with no syntax
+  error and no lint error.
+- **How found:** The first 5-seed training run crashed with
+  `AttributeError: 'TurnClassifier' object has no attribute 'save'` before writing anything.
+- **Fix:** Moved the helper below the class. Lesson: indentation-sensitive insertions must be
+  read back as a whole class, not as a diff hunk.
+
+### #19: `load_dotenv()` found the repo's `.env` from anywhere, and leaked the key into tests (P4b)
+- **What was wrong:** P4's judge called `load_dotenv()` with no path, assuming it reads `./.env`
+  in the working directory. python-dotenv actually searches **upward from the calling module's
+  file**, so it found the repository's real `.env` regardless of the working directory. Once
+  the user created `.env`, the test "live mode without a key refuses to start" (which changes
+  into an empty temp folder) started failing. Worse, that test had silently loaded the real
+  API key into the test process's environment for the rest of the session. It was never
+  printed or sent, but it shouldn't have been loaded at all.
+- **How found:** The full test suite after `.env` appeared.
+- **Fix:** `load_dotenv(dotenv_path=Path.cwd() / ".env", override=False)`: only the working
+  directory's `.env`, and an existing environment variable always wins. The test now passes
+  for the right reason.
+- **Lesson:** Secret loading must be explicit about *where* it reads from. Implicit search
+  paths are a security bug waiting to happen.

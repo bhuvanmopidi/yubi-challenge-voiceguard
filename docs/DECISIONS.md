@@ -234,3 +234,37 @@ rejected, and the consequences. New entries go at the bottom.
 - `.env` ignored in git and Docker before any API code existed; `.env.example` committed;
   key loaded only in live mode via python-dotenv; never logged; never baked into the image;
   live mode is opt-in with `docker run --env-file .env -e VOICEGUARD_TIER2=live`.
+
+## ADR-028: Two thresholds: an LLM screening band below the human review band
+
+- **Bands per semantic turn:** confirm (auto-FAIL) ≥ t_confirm > **review** ≥ t_low >
+  **screen** ≥ t_screen > clean. Screen and review go to the LLM judge. If the judge
+  abstains or its quote is rejected, review items go to humans and **screen-only items are
+  dropped**. With Tier 2 off, behaviour is identical to Tier 0+1.
+- **t_screen** is chosen on **out-of-family calibration** scores to keep 95% of positives
+  (split-conformal lower quantile). No test data is used.
+- **Finding:** at 95% the screen falls to p ≈ 0.001 and routes **about 97% of calls**: on
+  unseen wording Tier 1 ranks threats too weakly (out-of-family AP about 0.63) to filter at
+  that recall. The trade-off curve (calibration only, `scripts/screening_curve.py`):
+  80% → 46% of calls ($15/day at 100k) · 85% → 76% ($25) · 90% → 88% ($29) ·
+  95% → 97% ($32/day ≈ $970/month at the measured $0.00033 per judged call).
+- **Trade-off accepted:** with a Haiku-class judge, judging nearly every call costs about
+  $32/day at the brief's 100k calls/day. In this design Tier 1's job shifts from *filtering*
+  to *pre-sorting*: auto-FAIL the obvious, give the judge a hint, and decide what humans see.
+
+## ADR-029: Training-stability study and a model-selection rule fixed in advance
+
+- 5 seeds (7, 11, 23, 42, 101) of the full training pipeline; violation templates expanded to
+  25–27 per family from the RBI banned-recovery-practices list (plus SEBI assured-return
+  claims) and contrastive hard negatives.
+- **Rule (committed in `ef46395` before any seed ran):** ship the seed with the **median
+  out-of-family calibration AP** for THREAT_COERCION. Result: seed 42 (APs 0.557, 0.570,
+  **0.635**, 0.651, 0.697).
+- Test scores are reported as mean ± std only; they are never used to choose.
+
+## ADR-030: Parallel recording with reserved worst-case cost
+
+- `llm-record` runs 8 parallel calls. Each call atomically **reserves** its worst-case cost
+  (estimated input + max_tokens output) before sending and releases it afterwards, so
+  concurrent calls can't jointly cross the cap (tested with 10 threads against a budget for 3).
+  The first BudgetExceeded stops all further sends.

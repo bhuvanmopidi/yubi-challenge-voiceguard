@@ -66,15 +66,17 @@ The key is never baked into the image or printed. Live spend is hard-capped at $
 | Audit one file | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
 | Generate the labelled evaluation dataset (~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
-| Reproduce the committed Tier 1 model (~30 s) | `make train` (Linux container: `make train-docker`) |
+| Reproduce the committed Tier 1 model, seed 42 (~45 s) | `make train` (Linux container: `make train-docker`) |
+| 5-seed stability study + rule-based model selection (~4 min) | `make select-model` |
+| LLM screening trade-off on calibration data | `uv run python scripts/screening_curve.py --cost-per-call 0.000333` |
 | Tier 0+1 vs Tier 0+1+2 on the reporting seed | `uv run voiceguard compare --seed 2026 --scale 3` |
 | Record real Tier 2 judgements (needs `.env`) | `uv run voiceguard llm-record --dry-run 5`, then `make llm-record` |
 | Re-run the Tier 1 model bake-off | `uv run --with scikit-learn==1.9.1 --with fastembed==0.9.1 python scripts/bakeoff.py --bge` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-**Timing (measured):** clean `docker build` + `docker run` = **56.7 s**, including base-image
-pulls and dependency download (the limit is 3 minutes). The demo itself takes about 10 s.
-The image is 860 MB. The Tier 1 model is committed and sha256-pinned, not trained during
+**Timing (measured):** clean `docker build` + `docker run` = **48.1 s**, including base-image
+pulls and dependency download (the limit is 3 minutes). The demo itself takes about 13 s.
+The image is 864 MB. The Tier 1 model is committed and sha256-pinned, not trained during
 the build.
 
 The default container command is `voiceguard demo`. It:
@@ -157,7 +159,8 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 | P1 | Policy catalogue, synthetic call generator, adversarial mutators | ✅ done |
 | P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ✅ done |
 | P3 | Tier 1 classifier, cross-family calibration, conformal review band ([docs/TIER1.md](docs/TIER1.md)) | ✅ done |
-| P4 | Tier 2 LLM judge (live / cache / mock) ([docs/TIER2.md](docs/TIER2.md)), committed pinned model, batch scoring | ✅ done (real judgements pending key) |
+| P4 | Tier 2 LLM judge (live / cache / mock) ([docs/TIER2.md](docs/TIER2.md)), committed pinned model, batch scoring | ✅ done |
+| P4b | LLM screening threshold, 5-seed training-stability study, real judgements recorded | ✅ done |
 | P5 | Durable idempotent store (UNIQUE call_id + policy_version), invariant / metamorphic suite | ⏳ |
 | P6 | Benchmarks + HTML report | ⏳ |
 

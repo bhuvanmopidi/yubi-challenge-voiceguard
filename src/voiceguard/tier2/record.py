@@ -13,6 +13,8 @@ Safety rails:
 
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -56,7 +58,9 @@ def _review_band_targets(path: Path, engine: Engine, origin: str) -> list[Target
     return out
 
 
-def collect_targets(work_dir: Path) -> list[Target]:
+def collect_targets(work_dir: Path, datasets: tuple = DATASETS) -> list[Target]:
+    """Targets in PRIORITY order: injection samples, hand-written samples, then datasets in
+    the given order. If the budget cap is hit, the most important judgements already exist."""
     engine = Engine(tier2=Tier2Judge("offline"))  # offline: cache hits are not targets
     targets = [
         Target(r.call, list(cfg.JUDGED_RULES), "injection_samples")
@@ -64,7 +68,7 @@ def collect_targets(work_dir: Path) -> list[Target]:
         if isinstance(r, IngestOk)
     ]
     targets += _review_band_targets(ROOT / "data/samples/calls.jsonl", engine, "samples")
-    for seed, scale, splits in DATASETS:
+    for seed, scale, splits in datasets:
         d = work_dir / f"seed{seed}_x{scale:g}"
         write_dataset(d, base_seed=seed, scale=scale, splits=list(splits))
         for sp in splits:
@@ -77,21 +81,34 @@ def collect_targets(work_dir: Path) -> list[Target]:
     return unique
 
 
-def record(work_dir: Path, dry_run: int | None, cap_usd: float) -> dict[str, object]:
+def record(
+    work_dir: Path,
+    dry_run: int | None,
+    cap_usd: float,
+    workers: int = 8,
+    datasets: tuple = DATASETS,
+) -> dict[str, object]:
     judge = Tier2Judge("live", budget_usd=cap_usd)
-    targets = collect_targets(work_dir)
+    targets = collect_targets(work_dir, datasets)
     pending = [t for t in targets if judge.cache.get(t.key) is None]
     batch = pending[:dry_run] if dry_run else pending
     before = judge.cache.usage_totals
     errors: list[str] = []
-    for t in batch:
+    stop = threading.Event()  # set on the first BudgetExceeded: nothing new is sent after it
+
+    def one(t: Target) -> None:
+        if stop.is_set():
+            return
         try:
             judge.judge(t.call, t.rules)
         except BudgetExceeded as exc:
+            stop.set()
             errors.append(f"{t.call.call_id}: {exc}")
-            break  # hard stop: never continue past the cap
         except Tier2Error as exc:
             errors.append(f"{t.call.call_id}: {exc}")
+
+    with ThreadPoolExecutor(max_workers=1 if dry_run else workers) as pool:
+        list(pool.map(one, batch))
     after = judge.cache.usage_totals
     n_run = int(after["calls"] - before["calls"])
     run_cost = after["cost_usd"] - before["cost_usd"]
@@ -108,5 +125,7 @@ def record(work_dir: Path, dry_run: int | None, cap_usd: float) -> dict[str, obj
         "projected_cost_remaining_usd": round(per_call * remaining, 4),
         "ledger_total_usd": after["cost_usd"],
         "cap_usd": cap_usd,
-        "errors": errors,
+        "budget_stop": stop.is_set(),
+        "errors": errors[:20],
+        "n_errors": len(errors),
     }

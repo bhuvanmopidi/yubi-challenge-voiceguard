@@ -10,9 +10,11 @@ Verdict precedence (first match wins):
 Tiers:
   Tier 0  deterministic monitors (+ frozen lexicon)
   Tier 1  calibrated classifier: confirm band → FAIL, review band → uncertain finding
-  Tier 2  LLM judge, ONLY for semantic rules whose findings are all uncertain (review band):
+  Tier 2  LLM judge for semantic rules with uncertain findings in the SCREEN or REVIEW band:
           confirmed (verified quote) → FAIL · cleared → finding dropped ·
-          abstained / rejected_quote → stays NEEDS_REVIEW · error → rule ``error`` (fail-closed)
+          abstained / rejected_quote → review items stay NEEDS_REVIEW, screen items dropped ·
+          error → rule ``error`` (fail-closed). Without Tier 2, screen items are dropped
+          (identical to Tier 0+1).
 
 Fail-closed: a rule that raises is recorded as ``error`` in ``rule_coverage`` and the call
 can never be PASS. If the engine itself fails, the call is UNVERIFIED (safety net in ``audit``).
@@ -160,6 +162,8 @@ class Engine:
         adjudications: list[Adjudication] = []
         if self.t2 is not None:
             findings = self._tier2(call, findings, coverage, reasons, adjudications)
+        else:  # no LLM: screen-band findings are not for humans → behave exactly like Tier 0+1
+            findings = [f for f in findings if f.band != "screen"]
         return CallVerdict(
             call_id=call.call_id,
             policy_version=self.policy_version,
@@ -214,6 +218,8 @@ class Engine:
             ))  # fmt: skip
             if d.outcome in ("confirmed", "cleared"):
                 out = [f for f in out if not (f.rule_id == d.rule_id and f.uncertain)]
+            else:  # abstained / rejected_quote: humans keep review-band items, never screen-only
+                out = [f for f in out if not (f.rule_id == d.rule_id and f.band == "screen")]
             if d.outcome == "confirmed":
                 rule = self.pack.get(d.rule_id)
                 out.append(Finding(
@@ -225,6 +231,6 @@ class Engine:
             elif d.outcome == "rejected_quote":
                 reasons.append(
                     f"{d.rule_id}: tier2 quote not found in agent turn {d.turn_id} "
-                    "(judgement rejected, kept for human review)"
+                    "(judgement rejected; review-band items stay for human review)"
                 )
         return out

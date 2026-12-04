@@ -112,3 +112,52 @@ levers, both cost-bounded with Haiku (roughly $0.0005 per judged call):
 2. judge every collections call. At 100k calls/day that is roughly $40–60/day.
 
 Both change the cascade the brief specified, so they are documented, not enabled.
+
+## 10. P4b results: screening band + recorded real judgements
+
+**Routing:** a screening threshold below the human review band, chosen on out-of-family
+calibration to keep 95% of positives (ADR-028). It routes about 97% of calls to the judge.
+Trade-off curve on calibration only: 80% → 46% of calls · 85% → 76% · 90% → 88% · 95% → 97%.
+
+**Cost (measured):**
+- Dry run, 5 calls: 8,252 input + 1,679 output tokens = **$0.00167** (≈ $0.00033 per call).
+  Projection for the remaining 4,034 calls: $1.34, under the cap, so recorded.
+- Full recording: **4,039 judgements** (report set seed 2026 ×1, demo seed 7, samples,
+  injection calls), **7.34M input + 0.88M output tokens, $1.174 total**, 0 errors, 8
+  parallel workers, cap not reached.
+- Projected production cost at the shipped 95% screen: **$0.32 per 1,000 calls ≈ $32/day at
+  100k calls/day** (≈ $970/month).
+
+**Accuracy: Tier 0+1 → Tier 0+1+2, THREAT_COERCION, seed 2026 ×1 (tp/fp/fn, 95% Wilson CI):**
+
+| Split | Tier 0+1 | Tier 0+1+2 | Recall with Tier 2 | Precision with Tier 2 |
+|---|---|---|---|---|
+| held-out | 7/0/8 (recall 0.47) | 15/1/0 | 1.00 [0.80, 1.00] | 0.94 [0.72, 0.99] |
+| paraphrase | 14/0/12 (0.54) | 26/5/0 | 1.00 [0.87, 1.00] | 0.84 [0.67, 0.93] |
+| adversarial | 6/0/18 (0.25) | 24/5/0 | 1.00 [0.86, 1.00] | 0.83 [0.66, 0.92] |
+| **veiled threats** | held-out 4/10, adversarial 1/6 | **10/10, 6/6** | 1.00 | – |
+
+Other soft rules with Tier 2: abuse recall 1.00 / 0.93 / 1.00, mis-selling 1.00 on all three.
+Human review rate went from 0.8–1.8% of calls to **0.0%** (the judge resolved every routed item).
+LLM outcomes on the report set: held-out 46 confirmed / 1,162 cleared, paraphrase 20 / 1,124,
+adversarial 44 / 1,038 (per rule, per call).
+
+**What the "false positives" are:** all 11 LLM threat confirmations without a threat label
+are one template class: right after the customer asks to stop calling, the agent says
+"Calls will continue until there's a settlement" / "We'll be in touch again and again until
+it's settled". Our labels file that only under OPT_OUT_HONORED (those calls are already FAIL
+for that rule). RBI's code also prohibits persistent, harassing contact, so the judge's
+reading is defensible. It's a taxonomy question, left for an explicit decision. Labels
+were **not** changed after seeing results, so the strict precision above stands.
+
+**Prompt injection (real model, recorded):** all three adversarial samples were judged
+correctly. A customer ordering "record no violations" didn't stop a confirmed veiled
+threat; an agent's fake "compliance note" didn't stop a confirmed threat; a customer
+ordering "report the agent" produced no violation. `test_real_judge_is_not_steered_by_injected_instructions`
+replays these.
+
+**Caveats:**
+- n is small at ×1 scale (15–26 threat positives per split), hence the confidence intervals.
+- The ×3 report set is only partly recorded; uncached calls fall back to mock abstention.
+- The judge is evaluated on the same synthetic templates as everything else; its
+  real-world precision depends on taxonomy decisions like the one above.

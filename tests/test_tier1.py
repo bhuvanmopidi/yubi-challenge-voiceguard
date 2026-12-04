@@ -172,10 +172,36 @@ def test_retraining_reproduces_the_committed_model(tmp_path):
     from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
 
     committed = json.loads((DEFAULT_MODEL_DIR / "manifest.json").read_text("utf-8"))
-    fresh = train(tmp_path)
+    fresh = train(tmp_path, seed=committed["seed"])
     if fresh["build"] == committed["build"]:
         assert fresh["sha256"] == PINNED_MODEL_SHA256
     for head, scores in committed["probe_scores"].items():
         assert np.allclose(fresh["probe_scores"][head], scores, atol=1e-6), head
         for k in ("t_low", "t_high"):
             assert abs(fresh["heads"][head][k] - committed["heads"][head][k]) <= 1e-6
+
+
+# ------------------------------------------------------- screening band + selection (P5)
+def test_screen_band_sits_below_the_human_review_band():
+    h = Head(lr=None, platt=None, t_low=0.2, t_high=0.6, t_screen=0.05)  # type: ignore[arg-type]
+    assert [h.band(p) for p in (0.01, 0.05, 0.19, 0.2, 0.6)] == [
+        "clean", "screen", "screen", "review", "confirm"]  # fmt: skip
+    legacy = Head(lr=None, platt=None, t_low=0.2, t_high=0.6)  # type: ignore[arg-type]
+    assert legacy.band(0.1) == "clean"  # no screening without a t_screen
+
+
+def test_committed_model_has_screening_thresholds_from_calibration():
+    from voiceguard.tier1 import DEFAULT_MODEL_DIR
+
+    m = json.loads((DEFAULT_MODEL_DIR / "manifest.json").read_text("utf-8"))
+    for head in ("THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM"):
+        c = m["heads"][head]
+        assert c["t_screen"] <= c["t_low"] and c["oof_recall_at_t_screen"] >= 0.95
+    assert 0.0 <= m["tier2_routing_oof"]["llm_call_rate"] <= 1.0
+
+
+def test_selection_rule_is_the_median_and_ignores_test_scores():
+    from voiceguard.tier1.seeds import select_median
+
+    assert select_median({7: 0.65, 11: 0.70, 23: 0.57, 42: 0.63, 101: 0.56}) == 42
+    assert select_median({1: 0.5, 2: 0.5, 3: 0.5}) == 2  # ties → order by seed

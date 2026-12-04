@@ -260,11 +260,13 @@ class SemanticMonitor(Monitor):
                 findings.append(
                     _finding(self.rule, msg, ev, source=VerdictSource.CLASSIFIER, confidence=p)
                 )
-            elif band == "review":
-                msg = f"Classifier: calibrated p={p:.2f} in review band (uncertain)."
+            elif band in ("review", "screen"):
+                # review: humans see it unless Tier 2 resolves it.
+                # screen: ONLY the LLM judge sees it; dropped if Tier 2 is off or abstains.
+                msg = f"Classifier: calibrated p={p:.2f} in {band} band (uncertain)."
                 findings.append(_finding(self.rule, msg, [_turn_ev(call, t.turn_id)],
                                          source=VerdictSource.CLASSIFIER, confidence=p,
-                                         uncertain=True))  # fmt: skip
+                                         uncertain=True, band=band))  # fmt: skip
         return MonitorResult(findings)
 
 

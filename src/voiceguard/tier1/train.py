@@ -35,7 +35,7 @@ def _rows(split: str, n: int, seed: int) -> list[Row]:
     for call, lab in generate_split(split, n, seed):
         for t in call["turns"]:
             slots = set(lab["turn_slots"][str(t["turn_id"])])
-            rows.append((lab["family"], t["speaker"], t["text"], slots))
+            rows.append((lab["family"], t["speaker"], t["text"], slots, call["call_id"]))
     return rows
 
 
@@ -71,7 +71,8 @@ def train(
         "numpy": np.__version__, "scikit_learn": sklearn.__version__,
     }  # fmt: skip
     manifest = clf.save(out_dir, extra={"build": build, "probe_texts": PROBE_TEXTS,
-                                        "probe_scores": probe})  # fmt: skip
+                                        "probe_scores": probe,
+                                        "tier2_routing_oof": clf.meta_routing})  # fmt: skip
     manifest["seconds"] = round(time.perf_counter() - t0, 1)  # reported, not stored
     return manifest
 

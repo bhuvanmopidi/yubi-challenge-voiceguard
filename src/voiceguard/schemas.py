@@ -195,6 +195,9 @@ class Finding(BaseModel):
     source: VerdictSource
     confidence: float = Field(ge=0.0, le=1.0, default=1.0)
     uncertain: bool = False
+    band: str | None = Field(
+        default=None, description="Tier 1 band for classifier findings: 'review' or 'screen'."
+    )
     message: str
     evidence: list[Evidence] = Field(default_factory=list)
 

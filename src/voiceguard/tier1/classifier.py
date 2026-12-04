@@ -49,6 +49,7 @@ import numpy as np
 from scipy.sparse import csr_matrix, hstack
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import average_precision_score
 
 from voiceguard.detect.normalize import normalize
 from voiceguard.tier1.embed import load_embedder
@@ -69,6 +70,10 @@ HEADS: dict[str, tuple[str, frozenset[str]]] = {
 DEFAULT_ALPHA = 0.05  # target miss rate on positives (review band lower edge)
 DEFAULT_BETA = 0.0005  # max share of clean turns auto-FAILed (confirm threshold)
 DEFAULT_RHO = 0.005  # review budget: max share of clean turns sent to human review
+# Tier 2 screening (P5): send to the LLM judge everything scoring at least the level that
+# catches this share of OUT-OF-FAMILY calibration positives. Chosen on calibration data only.
+DEFAULT_SCREEN_RECALL = 0.95
+SCREENED_HEADS = ("THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM")
 
 
 def _conformal_upper(neg_sorted: np.ndarray, rate: float) -> float:
@@ -78,7 +83,7 @@ def _conformal_upper(neg_sorted: np.ndarray, rate: float) -> float:
 
 
 _SENT_SPLIT = re.compile(r"(?<=[.!?])\s+")
-Row = tuple[str, str, str, set[str]]  # (template family, speaker, text, slots)
+Row = tuple  # (template family, speaker, text, slots, call_id)
 
 
 @dataclass
@@ -88,11 +93,23 @@ class Head:
     t_low: float
     t_high: float
     calib: dict[str, Any] = field(default_factory=dict)
+    t_screen: float | None = None  # Tier 2 screening threshold (semantic heads only)
+
+    @property
+    def t_confirm(self) -> float:
+        """Auto-FAIL threshold; the midpoint when the classes separate (no review band)."""
+        return self.t_high if self.t_low < self.t_high else (self.t_low + self.t_high) / 2
 
     def band(self, p: float) -> str:
-        if self.t_low >= self.t_high:
-            return "confirm" if p >= (self.t_low + self.t_high) / 2 else "clean"
-        return "confirm" if p >= self.t_high else "review" if p >= self.t_low else "clean"
+        """confirm ≥ t_confirm > review ≥ t_low > screen ≥ t_screen > clean.
+        'screen' = only the LLM judge looks at it; humans never see it unless confirmed."""
+        if p >= self.t_confirm:
+            return "confirm"
+        if self.t_low < self.t_high and p >= self.t_low:
+            return "review"
+        if self.t_screen is not None and p >= self.t_screen:
+            return "screen"
+        return "clean"
 
 
 def _units(text: str) -> list[str]:
@@ -183,10 +200,11 @@ class TurnClassifier:
         alpha: float = DEFAULT_ALPHA,
         beta: float = DEFAULT_BETA,
         rho: float = DEFAULT_RHO,
+        screen_recall: float = DEFAULT_SCREEN_RECALL,
     ) -> None:
         """Platt + split-conformal thresholds on OUT-OF-FAMILY scores of the calib split."""
         families = sorted({r[0] for r in train_rows})
-        oof: dict[str, list[tuple[float, bool]]] = {h: [] for h in HEADS}
+        oof: dict[str, list[tuple[float, bool, str]]] = {h: [] for h in HEADS}
         for fam in families:
             fold = TurnClassifier(self.vocab)
             fold.fit([r for r in train_rows if r[0] != fam])
@@ -195,11 +213,11 @@ class TurnClassifier:
                 rows = [r for r in held if r[1] == spk]
                 raw = fold.turn_raw(head, [r[2] for r in rows])
                 oof[head].extend(
-                    (float(x), bool(r[3] & slots)) for x, r in zip(raw, rows, strict=True)
+                    (float(x), bool(r[3] & slots), r[4]) for x, r in zip(raw, rows, strict=True)
                 )
         for head, pairs in oof.items():
-            raw = np.array([x for x, _ in pairs]).reshape(-1, 1)
-            y = np.array([lab for _, lab in pairs])
+            raw = np.array([x for x, _, _ in pairs]).reshape(-1, 1)
+            y = np.array([lab for _, lab, _ in pairs])
             h = self.heads[head]
             h.platt = LogisticRegression(C=1.0).fit(raw, y)
             p = h.platt.predict_proba(raw)[:, 1]
@@ -213,6 +231,7 @@ class TurnClassifier:
             h.t_low = max(t_alpha, _conformal_upper(neg, rho))
             h.calib = {
                 "scheme": "cross-family out-of-fold", "n_pos": int(len(pos)),
+                "oof_average_precision": float(average_precision_score(y, p)) if y.any() else None,
                 "n_neg": int(len(neg)), "alpha": alpha, "beta": beta, "rho": rho,
                 "t_alpha": t_alpha, "budget_binding": h.t_low > t_alpha,
                 "t_low": h.t_low, "t_high": h.t_high, "review_band": h.t_low < h.t_high,
@@ -221,6 +240,17 @@ class TurnClassifier:
                 "oof_fpr_at_t_high": float((neg >= h.t_high).mean()) if len(neg) else None,
                 "oof_fpr_at_t_low": float((neg >= h.t_low).mean()) if len(neg) else None,
             }  # fmt: skip
+            if head in SCREENED_HEADS:
+                # Screening edge: the lowest score that still keeps `screen_recall` of the
+                # out-of-family calibration positives (split-conformal lower quantile).
+                ks = math.floor((1 - screen_recall) * (len(pos) + 1))
+                h.t_screen = min(float(pos[ks - 1]) if ks >= 1 else 0.0, h.t_low)
+                h.calib |= {
+                    "t_screen": h.t_screen, "screen_recall_target": screen_recall,
+                    "oof_recall_at_t_screen": float((pos >= h.t_screen).mean()),
+                    "oof_neg_turn_rate_at_t_screen": float((neg >= h.t_screen).mean()),
+                }  # fmt: skip
+        self.meta_routing = _llm_routing_rate(self, oof)
 
     # --------------------------------------------------------- persistence
     def save(self, out_dir: str | Path, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -238,6 +268,25 @@ class TurnClassifier:
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
         return manifest
+
+
+def _llm_routing_rate(clf: TurnClassifier, oof: dict[str, list[tuple[float, bool, str]]]) -> dict:
+    """Projected share of CALLS sent to Tier 2 = calls where some screened head has a turn in
+    the screen or review band (and that head isn't already confirmed), measured on
+    out-of-family calibration scores."""
+    routed, calls = set(), set()
+    for head in SCREENED_HEADS:
+        h = clf.heads[head]
+        raw = np.array([x for x, _, _ in oof[head]]).reshape(-1, 1)
+        probs = h.platt.predict_proba(raw)[:, 1] if len(raw) else np.zeros(0)
+        confirmed = {cid for (_, _, cid), p in zip(oof[head], probs, strict=True)
+                     if h.band(p) == "confirm"}  # fmt: skip
+        for (_, _, cid), p in zip(oof[head], probs, strict=True):
+            calls.add(cid)
+            if h.band(p) in ("screen", "review") and cid not in confirmed:
+                routed.add(cid)
+    return {"calls": len(calls), "routed_calls": len(routed),
+            "llm_call_rate": len(routed) / len(calls) if calls else 0.0}  # fmt: skip
 
 
 def load_classifier(model_dir: str | Path) -> TurnClassifier:

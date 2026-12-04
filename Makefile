@@ -35,14 +35,17 @@ fmt:
 schema:                         ## regenerate docs/schema/call.schema.json from the pydantic models
 	uv run voiceguard schema > docs/schema/call.schema.json
 
-train:                          ## reproduce the committed Tier 1 model (models/tier1)
-	uv run voiceguard train --out models/tier1 --seed 7
+train:                          ## reproduce the committed Tier 1 model (models/tier1, seed 42)
+	uv run voiceguard train --out models/tier1 --seed 42
 
 train-docker: build             ## same, inside the Linux container (canonical build environment)
-	docker run --rm -v "$(CURDIR)/models:/app/models" $(IMAGE) voiceguard train --out /app/models/tier1 --seed 7
+	docker run --rm -v "$(CURDIR)/models:/app/models" $(IMAGE) voiceguard train --out /app/models/tier1 --seed 42
 
 llm-record:                     ## record real Tier 2 judgements into the committed cache (needs .env)
 	uv run voiceguard llm-record
 
 clean:
 	rm -rf out .pytest_cache .ruff_cache
+
+select-model:                   ## 5-seed stability study; ship the median-calibration-AP seed
+	uv run voiceguard train-seeds --work out/seeds --ship
