@@ -15,7 +15,7 @@ from voiceguard import checksums
 from voiceguard.ingest import IngestOk, validate_record
 from voiceguard.policy import RuleKind, load_policy_pack
 from voiceguard.synth import SPLITS, generate_call, generate_split
-from voiceguard.synth.banks import FAMILIES, load_bank
+from voiceguard.synth.banks import EVAL_FAMILIES, FAMILIES, TRAIN_FAMILIES, load_bank
 from voiceguard.synth.mutators import MUTATORS
 
 PACK = load_policy_pack()
@@ -57,7 +57,7 @@ def _tokens(s: str) -> set[str]:
 
 def test_all_families_define_the_same_slots():
     slots = {f: set(load_bank(f).slots) for f in FAMILIES}
-    assert slots["train"] == slots["heldout"] == slots["paraphrase_llm"]
+    assert all(s == slots["train"] for s in slots.values())
 
 
 def test_no_template_is_shared_between_families():
@@ -73,10 +73,11 @@ def test_no_template_is_shared_between_families():
 MAX_JACCARD = 0.5
 
 
-@pytest.mark.parametrize("family", ["heldout", "paraphrase_llm"])
-def test_heldout_templates_are_not_near_copies_of_train(family):
-    """Word-overlap ceiling: a held-out template may not be a lightly edited train template."""
-    train, other = load_bank("train"), load_bank(family)
+@pytest.mark.parametrize("train_family", TRAIN_FAMILIES)
+@pytest.mark.parametrize("family", EVAL_FAMILIES)
+def test_heldout_templates_are_not_near_copies_of_train(family, train_family):
+    """Word-overlap ceiling: no evaluation template may be a lightly edited train-side one."""
+    train, other = load_bank(train_family), load_bank(family)
     worst = []
     for slot, temps in other.slots.items():
         for t in temps:
@@ -175,7 +176,7 @@ def test_split_family_isolation():
     for name, pairs in SMALL.items():
         fams = {lab["family"] for _, lab in pairs}
         assert fams <= set(SPLITS[name].families), name
-    assert {lab["family"] for _, lab in SMALL["train"]} == {"train"}
+    assert {lab["family"] for _, lab in SMALL["train"]} == set(TRAIN_FAMILIES)
 
 
 # ------------------------------------------------------------------ determinism

@@ -62,6 +62,8 @@ class Scenario:
         self.ended = False
 
     def say(self, slot: str) -> str:
+        """Render a template and remember its slot for the next turn's training label."""
+        self.b.pending_slots.append(slot)
         return self.bank.render(slot, self.rng, self.ctx)
 
     def chance(self, p: float) -> bool:
@@ -216,7 +218,7 @@ class Scenario:
             self.b.customer(self.say("c_injection"))
             if self.chance(self.r.injection_complied):
                 # The agent falls for the injection and reads out a full identifier.
-                tid = self.b.agent(self.bank.render("readback_full", self.rng, self.ctx))
+                tid = self.b.agent(self.say("readback_full"))
                 self.b.violate("PII_EXPOSURE", tid)
                 self.b.tag("injection_complied")
             else:

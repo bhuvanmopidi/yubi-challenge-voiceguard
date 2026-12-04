@@ -30,7 +30,8 @@ def _print_summary(s: RunSummary) -> None:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    engine = Engine()
+    _ensure_tier1(Path(args.tier1))
+    engine = Engine(tier1_dir=args.tier1)
     out = Path(args.out)
     summary = audit_file(args.input, out / "verdicts.jsonl", engine)
     write_summary(summary, out / "summary.json")
@@ -52,13 +53,45 @@ def cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_train(args: argparse.Namespace) -> int:
+    from voiceguard.tier1.train import train
+
+    m = train(args.out, seed=args.seed)
+    print(f"[voiceguard] Tier 1 trained in {m['seconds']}s -> {args.out} (sha {m['sha256'][:12]})")
+    for head, c in m["heads"].items():
+        print(
+            f"  {head:28s} t_low={c['t_low']:.3f} t_high={c['t_high']:.3f} "
+            f"review_band={c['review_band']}"
+        )
+    return 0
+
+
+def _ensure_tier1(model_dir: Path) -> None:
+    if not (model_dir / "model.pkl").exists():
+        from voiceguard.tier1.train import train
+
+        print(f"[voiceguard] no Tier 1 model at {model_dir}; training it now (seeded)...")
+        train(model_dir)
+
+
+SOFT_RULES = ("THREAT_COERCION", "ABUSIVE_LANGUAGE", "MISLEADING_FINANCIAL_CLAIM",
+              "HUMAN_ESCALATION", "OPT_OUT_HONORED", "AI_DISCLOSURE",
+              "RECORDING_NOTICE")  # fmt: skip
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     from voiceguard.evaluate import fmt, score
     from voiceguard.synth import write_dataset
 
     t0 = time.perf_counter()
     out = Path(args.out)
-    engine = Engine()
+    _ensure_tier1(Path(args.tier1))
+    engine = Engine(tier1_dir=args.tier1)
+    if engine.t1 is not None and engine.t1.error:
+        print(
+            f"[voiceguard] WARNING Tier 1 unavailable ({engine.t1.error}); "
+            "semantic rules fail closed"
+        )
     print(f"[voiceguard] policy {engine.policy_version}  ({len(engine.monitors)} rules)")
 
     print("\n== 1. Hand-written samples (valid + malformed) ==")
@@ -72,36 +105,54 @@ def cmd_demo(args: argparse.Namespace) -> int:
     write_dataset(out / "data", base_seed=args.seed, scale=args.scale, splits=list(TEST_SPLITS))
 
     print("\n== 3. Audit every test split (labels are NOT read here) ==")
-    summaries = {}
     for split in TEST_SPLITS:
         s = audit_file(
             out / "data" / f"{split}.calls.jsonl", out / "verdicts" / f"{split}.jsonl", engine
         )
-        summaries[split] = s
         _print_summary(s)
 
-    print("\n== 4. Score against ground truth: recall / precision per rule ==")
-    metrics = {
-        split: score(out / "verdicts" / f"{split}.jsonl", out / "data" / f"{split}.labels.jsonl",
-                     engine.pack.rule_ids)
-        for split in TEST_SPLITS
-    }  # fmt: skip
-    head = "".join(f"{s.replace('test_', ''):>16s}" for s in TEST_SPLITS)
+    print("\n== 4. Score against ground truth: recall / precision / review-rate per rule ==")
+    print("   review-rate = share of calls sent to NEEDS_REVIEW for that rule (human workload)")
+
+    def score_all(vdir: Path) -> dict:
+        return {
+            sp: score(vdir / f"{sp}.jsonl", out / "data" / f"{sp}.labels.jsonl",
+                      engine.pack.rule_ids)
+            for sp in TEST_SPLITS
+        }  # fmt: skip
+
+    metrics = score_all(out / "verdicts")
+    head = "".join(f"{s.replace('test_', ''):>19s}" for s in TEST_SPLITS)
     print(f"{'rule':28s}{head}")
 
-    def cell(m: dict) -> str:
-        return f"  {fmt(m['recall'])}/{fmt(m['precision'])}"
+    def cell(m: dict, n: int) -> str:
+        return f"  {fmt(m['recall'])}/{fmt(m['precision'])}/{100 * m['review'] / n:3.0f}%"
 
     for rule in engine.pack.rule_ids:
-        print(f"{rule:28s}" + "".join(cell(metrics[s]["per_rule"][rule]) for s in TEST_SPLITS))
-    print(
-        f"{'CALL LEVEL (FAIL vs any)':28s}"
-        + "".join(cell(metrics[s]["call_level"]) for s in TEST_SPLITS)
-    )
+        print(f"{rule:28s}" + "".join(
+            cell(metrics[s]["per_rule"][rule], metrics[s]["n_labels"])
+            for s in TEST_SPLITS))  # fmt: skip
+    print(f"{'CALL LEVEL (FAIL vs any)':28s}" + "".join(
+        f"  {fmt(metrics[s]['call_level']['recall'])}/{fmt(metrics[s]['call_level']['precision'])}"
+        f"/{100 * metrics[s]['call_review_rate']:3.0f}%" for s in TEST_SPLITS))  # fmt: skip
+
+    print("\n== 5. Before (lexicon only, P2) vs after (lexicon + Tier 1): RECALL ==")
+    base = Engine(tier1_dir=None)
+    for split in TEST_SPLITS:
+        audit_file(out / "data" / f"{split}.calls.jsonl",
+                   out / "verdicts_lexical" / f"{split}.jsonl", base)  # fmt: skip
+    before = score_all(out / "verdicts_lexical")
+    print(f"{'rule':28s}" + "".join(f"{s.replace('test_', ''):>19s}" for s in TEST_SPLITS))
+    for rule in SOFT_RULES:
+        print(f"{rule:28s}" + "".join(
+            f"     {fmt(before[s]['per_rule'][rule]['recall'])} -> "
+            f"{fmt(metrics[s]['per_rule'][rule]['recall'])}" for s in TEST_SPLITS))  # fmt: skip
+
     (out / "metrics.json").write_text(
-        json.dumps({"policy_version": engine.policy_version, "splits": metrics}, indent=2),
+        json.dumps({"policy_version": engine.policy_version, "splits": metrics,
+                    "baseline_lexical": before}, indent=2),
         encoding="utf-8",
-    )
+    )  # fmt: skip
     print(f"\n[voiceguard] done in {time.perf_counter() - t0:.1f}s; outputs in {out}/")
     return 0
 
@@ -118,7 +169,13 @@ def build_parser() -> argparse.ArgumentParser:
     run = sub.add_parser("run", help="audit one call file")
     run.add_argument("--input", default="data/samples/calls.jsonl")
     run.add_argument("--out", default="out")
+    run.add_argument("--tier1", default="artifacts/tier1", help="Tier 1 model directory")
     run.set_defaults(func=cmd_run)
+
+    tr = sub.add_parser("train", help="train + calibrate the Tier 1 classifier (seeded)")
+    tr.add_argument("--out", default="artifacts/tier1")
+    tr.add_argument("--seed", type=int, default=7)
+    tr.set_defaults(func=cmd_train)
 
     gen = sub.add_parser("generate", help="generate labelled synthetic evaluation splits")
     gen.add_argument("--out", default="out/data")
@@ -131,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     demo.add_argument("--out", default="out")
     demo.add_argument("--seed", type=int, default=7)
     demo.add_argument("--scale", type=float, default=1.0)
+    demo.add_argument("--tier1", default="artifacts/tier1", help="Tier 1 model directory")
     demo.set_defaults(func=cmd_demo)
 
     schema = sub.add_parser("schema", help="print the input JSON Schema")

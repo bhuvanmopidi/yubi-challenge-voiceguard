@@ -21,6 +21,11 @@ summarises the most significant ones.
 | 8 | P2 | low | Scripted edit wrote NUL bytes into Python source (repeat of #4) |
 | 9 | P2 | **high** | "Stutter repair" claimed zero false positives; it multiplied them |
 | 10 | P2 | **critical** | Privacy leak: a repeated identifier was only half-redacted in verdict output |
+| 11 | P3 | **high** | New TRAIN templates leaked evaluation wording (the reverse of #6) |
+| 12 | P3 | **high** | Calibrating on same-template data: scores saturated to 0/1, conformal bands collapsed |
+| 13 | P3 | **high** | False-alarm budget set per turn while humans review per call (about 6× error) |
+| 14 | P3 | low | Heredoc escaping broke `print("\n…")` strings again (third time) |
+| 15 | P3 | medium | A statistical guarantee was tested as if it held on every single draw: flaky test |
 
 ---
 
@@ -159,3 +164,68 @@ summarises the most significant ones.
 - **Lesson:** Using one detector for two jobs with opposite error costs was the root
   cause. Privacy guarantees need their own, more conservative mechanism, and an invariant
   test over adversarial data, not just unit examples.
+
+### #11: New TRAIN templates leaked evaluation wording (P3), the reverse of #6
+- **What was wrong:** To diversify classifier training data, the AI wrote two new train-side
+  families (`train_b`, `train_c`). Several templates were copies or near-copies of
+  *evaluation* templates: `train_c "{dob} hai."` was identical to a held-out template,
+  `"The number is {pii}."` appeared in both train_b and held-out, `"Yes yes, {first} here."`
+  ≈ paraphrase `"Yes, {first} here."`, and so on (12 collisions over 3 test runs). The AI had
+  written the held-out banks itself, so it had "seen the test set", and it reproduced test
+  phrasing in training data without noticing.
+- **How found:** The leakage-guard tests from P1, extended to compare **every** train-side
+  family against **every** evaluation family.
+- **Fix:** Rewrote only the *new train* templates (evaluation families stay frozen) until
+  exact-disjointness and the 0.5 Jaccard ceiling passed. Violation concepts for the new
+  families come from the RBI FPC list of prohibited practices, not from the held-out text.
+- **Lesson:** An author who has seen the test set can't be trusted to write "independent"
+  training data. The automated guard is what makes the claim checkable.
+
+### #12: Calibrating on same-template data collapsed the conformal bands (P3)
+- **What was wrong:** The AI's first calibration fitted Platt scaling and conformal thresholds
+  on the `calib` split. That split comes from the same templates as `train`, so the
+  classifier separated it perfectly: Platt saturated to 0/1, every head got `t_low = 1.0`,
+  and no review band existed. The system would have reported total confidence in exactly
+  the situations (new wording) where it should be least sure.
+- **How found:** Printing the per-head thresholds after the first training run
+  (`t_low = 1.000` for every head is impossible for a useful band).
+- **Fix:** Cross-family out-of-fold calibration. For each train family, a fold model
+  trained on the other families scores that family's calib calls, and calibration is fitted
+  on those scores (`CalibratedClassifierCV(ensemble=False)` scheme, grouped by family).
+- **Lesson:** Calibration data must look like deployment data. If they share templates,
+  the calibration is measuring memorisation.
+
+### #13: False-alarm budget per turn, but humans review per call (P3)
+- **What was wrong:** The confirm threshold was set so that 0.2% of clean *turns* would be
+  falsely flagged. A call has about 6 agent turns and threats occur in about 4% of calls,
+  so per-call precision was capped near 0.7 even on familiar wording (`test_id`
+  precision 0.70). The review band (α = 0.05) also reached down to p = 0.005, so routine
+  turns ("Shall I arrange a transfer?") went to review.
+- **How found:** Diagnosis on the **in-distribution** split: listing false-positive turns
+  by generator slot.
+- **Fix:** β = 0.0005, plus a review budget ρ = 0.5% of clean turns that caps how far the
+  review band can reach. When the budget binds, the manifest records the recall actually
+  achieved instead of claiming α. In-distribution threat precision went from 0.70 to 1.00
+  and review from 9% to 2%.
+- **Hygiene note:** Seed-7 held-out aggregates were viewed during this iteration. Final
+  numbers therefore come from a fresh seed (2026), generated after freezing.
+
+### #14: Heredoc escaping broke strings again (P3), the third time (see #4, #8)
+- **What was wrong:** A CLI rewrite sent through a Python heredoc turned `"\n== 1. …"` into
+  a real newline inside a string literal: a `SyntaxError` in six places.
+- **Fix:** Each string repaired with the editor tool. The rule from #8 was violated again;
+  from now on new files are written with the file-writing tool and existing files changed
+  with exact-match edits. No more heredoc patches of code.
+
+### #15: A statistical guarantee tested as if it held on every single draw (P3)
+- **What was wrong:** The AI's property test asserted that, for every random calibration
+  sample, the conformal threshold's false-alarm rate on fresh data was ≤ rate + 0.02. The
+  split-conformal theorem is a **marginal** (average) guarantee, so a single unlucky draw can
+  exceed it. The test passed locally and failed once in Docker (Hypothesis chose different
+  random examples).
+- **How found:** A container test run failed, then passed on rerun: a flaky test.
+- **Fix:** Split into (a) a deterministic in-sample property and (b) the actual theorem:
+  the average false-alarm rate over 300 fixed-seed draws is ≤ rate. Hypothesis is now
+  derandomised suite-wide (`tests/conftest.py`), so every machine runs identical examples.
+- **Lesson:** Test what the maths actually promises, and never let CI depend on random
+  luck.

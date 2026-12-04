@@ -15,7 +15,9 @@ from pathlib import Path
 import yaml
 
 BANKS_DIR = Path(__file__).parent / "banks"
-FAMILIES = ("train", "heldout", "paraphrase_llm")
+TRAIN_FAMILIES = ("train", "train_b", "train_c")  # may be used to build detectors
+EVAL_FAMILIES = ("heldout", "paraphrase_llm")  # evaluation only, never trained on
+FAMILIES = TRAIN_FAMILIES + EVAL_FAMILIES
 ALLOWED_PLACEHOLDERS = frozenset(
     {
         "company", "name", "first", "amount", "due_date", "pay_date", "dob",

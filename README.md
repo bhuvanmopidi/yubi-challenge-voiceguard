@@ -51,16 +51,22 @@ Tests inside the container: `docker build -t voiceguard . && docker run --rm voi
 | Full demo locally | `uv run voiceguard demo` |
 | Audit one file | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
 | Run tests locally | `uv run pytest` |
-| Generate the labelled evaluation dataset (~5k calls, ~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
+| Generate the labelled evaluation dataset (~2 s) | `uv run voiceguard generate --out out/data --seed 7` |
+| Train + calibrate the Tier 1 classifier (~25 s) | `uv run voiceguard train` |
+| Re-run the Tier 1 model bake-off | `uv run --with scikit-learn==1.9.1 --with fastembed==0.9.1 python scripts/bakeoff.py --bge` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-The default container command is `voiceguard demo`. In about 4 s (about 50 s including a
-clean build), it:
+**Timing (measured):** clean `docker build` + `docker run` = **128 s**, including base-image
+pulls, dependency download and Tier 1 training (well under the 3-minute limit). The demo
+itself takes about 20 s. The image is 823 MB.
+
+The default container command is `voiceguard demo`. It:
 
 1. audits the hand-written samples, including 8 malformed records → `UNVERIFIED`;
 2. generates the labelled evaluation splits (seed 7);
-3. audits every test split **without reading the labels**;
-4. scores the verdicts against the labels and prints recall/precision per rule and split.
+3. audits every test split **without reading the labels** (Tier 0 + Tier 1);
+4. scores the verdicts against the labels: recall / precision / **review rate** per rule;
+5. re-runs the splits in lexical-only mode and prints **before → after** recall.
 
 Outputs in `out/`:
 
@@ -133,7 +139,8 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 | P0 | Repo, pinned deps, Docker, input contract, never-crash ingest | ✅ done |
 | P1 | Policy catalogue, synthetic call generator, adversarial mutators | ✅ done |
 | P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ✅ done |
-| P3 | Tier 1 classifier, calibration, conformal thresholds, Tier 2 judge | ⏳ |
+| P3 | Tier 1 classifier, cross-family calibration, conformal review band ([docs/TIER1.md](docs/TIER1.md)) | ✅ done |
+| P4 | Tier 2 LLM judge (live / cache / mock), durable idempotent store | ⏳ |
 | P4 | Batch runtime, idempotent store | ⏳ |
 | P5 | Invariant / property / metamorphic test suite | ⏳ |
 | P6 | Benchmarks + HTML report | ⏳ |
@@ -160,10 +167,13 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 │   ├── pipeline.py        file → one verdict per record (duplicate handling, accounting)
 │   ├── evaluate.py        score verdicts against labels (evaluation only)
 │   ├── synth/             evaluation-only data generator (banks/, scenarios, mutators)
+│   ├── tier1/             static embedder, calibrated classifier, conformal bands, training
 │   └── cli.py             `voiceguard` command
 ├── tests/               unit, edge-case, property-based and invariant tests
+├── models/              vendored potion-base-8M (30 MB, MIT, sha256-pinned manifest)
+├── scripts/             reproducible model bake-off
 ├── data/samples/        small hand-written example calls (valid and malformed)
-└── docs/                architecture, input format, decisions, phase notes
+└── docs/                architecture, input format, policies, dataset, Tier 1, decisions
 ```
 
 ## Reproducibility

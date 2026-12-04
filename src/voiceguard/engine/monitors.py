@@ -6,6 +6,11 @@ Each monitor is a pure function of (rule params, call) and returns a ``MonitorRe
 
 Monitors never decide the final verdict; the engine aggregates. They may raise; the engine
 catches the error and fails closed for that rule.
+
+Tier 1 (P3): monitors that depend on wording (statements, triggers, semantic rules) combine
+the frozen lexicon with the calibrated classifier (``self.t1``): a lexicon match OR a
+classifier score in the *confirm* band counts as detected. Semantic rules additionally send
+*review*-band scores to NEEDS_REVIEW.
 """
 
 from __future__ import annotations
@@ -17,7 +22,8 @@ from typing import Any
 from voiceguard.detect.lexicon import Lexicon
 from voiceguard.detect.pii import detect_pii, redact, redaction_spans
 from voiceguard.policy.models import Rule, RuleKind
-from voiceguard.schemas import Call, Evidence, Finding, Speaker, VerdictSource
+from voiceguard.schemas import Call, Evidence, Finding, Speaker, Turn, VerdictSource
+from voiceguard.tier1.scorer import Tier1Scorer
 
 EXCERPT_CHARS = 160
 
@@ -63,8 +69,15 @@ def _turn_ev(call: Call, turn_id: int, note: str | None = None) -> Evidence:
 
 
 class Monitor:
-    def __init__(self, rule: Rule, lexicon: Lexicon):
+    def __init__(self, rule: Rule, lexicon: Lexicon, t1: Tier1Scorer | None = None):
         self.rule, self.lex, self.p = rule, lexicon, rule.params
+        self.t1 = t1  # None = lexical-only mode (used for the "before" baseline)
+
+    def detected(self, head: str, patterns: Any, turn: Turn) -> bool:
+        """Lexicon match OR confident classifier score (statements and triggers)."""
+        if patterns.search(self.lex.norm(turn.text)):
+            return True
+        return self.t1 is not None and self.t1.band(head, turn.turn_id)[0] == "confirm"
 
     def check(self, call: Call) -> MonitorResult:  # pragma: no cover - interface
         raise NotImplementedError
@@ -94,7 +107,7 @@ class OpeningDisclosureMonitor(Monitor):
         if not agent_turns:
             return MonitorResult(applicable=False)
         for t in agent_turns:
-            if statement.search(self.lex.norm(t.text)):
+            if self.detected(self.p["statement"], statement, t):
                 return MonitorResult()
         ev = [_turn_ev(call, t.turn_id) for t in agent_turns]
         msg = f"Required statement '{self.p['statement']}' not found in first {n} agent turn(s)."
@@ -187,7 +200,7 @@ class ResponseObligationMonitor(Monitor):
 
         for t in call.turns:
             if open_at is None:
-                if t.speaker == Speaker.CUSTOMER and trigger.search(self.lex.norm(t.text)):
+                if t.speaker == Speaker.CUSTOMER and self.detected(self.p["trigger"], trigger, t):
                     open_at, agent_seen = t.turn_id, []
                 continue
             if t.speaker == Speaker.AGENT:
@@ -220,23 +233,38 @@ class ResponseObligationMonitor(Monitor):
         return MonitorResult(findings)
 
 
-class SemanticBaselineMonitor(Monitor):
-    """Lexical baseline for semantic rules (replaced by the calibrated Tier 1 model in P3)."""
+class SemanticMonitor(Monitor):
+    """Meaning-level rules: frozen lexicon (confirmed) + calibrated Tier 1 classifier.
+
+    Per agent turn: lexicon hit → confirmed (source=rule). Otherwise the classifier's
+    conformal band decides: confirm → FAIL (source=classifier); review → uncertain finding
+    (NEEDS_REVIEW); clean → nothing.
+    """
 
     def check(self, call: Call) -> MonitorResult:
         speakers = {Speaker(s) for s in self.p.get("speakers", ["agent"])}
         pats = self.lex.semantic[self.rule.id]
         findings = []
         for t in call.turns:
-            if t.speaker in speakers and pats.search(self.lex.norm(t.text)):
+            if t.speaker not in speakers:
+                continue
+            if pats.search(self.lex.norm(t.text)):
+                findings.append(_finding(self.rule, "Lexicon match.", [_turn_ev(call, t.turn_id)]))
+                continue
+            if self.t1 is None:
+                continue
+            band, p = self.t1.band(self.rule.id, t.turn_id)
+            if band == "confirm":
+                msg = f"Classifier: calibrated p={p:.2f} in confirm band."
+                ev = [_turn_ev(call, t.turn_id)]
                 findings.append(
-                    _finding(
-                        self.rule,
-                        "Lexical baseline match.",
-                        [_turn_ev(call, t.turn_id)],
-                        confidence=0.6,
-                    )
+                    _finding(self.rule, msg, ev, source=VerdictSource.CLASSIFIER, confidence=p)
                 )
+            elif band == "review":
+                msg = f"Classifier: calibrated p={p:.2f} in review band (uncertain)."
+                findings.append(_finding(self.rule, msg, [_turn_ev(call, t.turn_id)],
+                                         source=VerdictSource.CLASSIFIER, confidence=p,
+                                         uncertain=True))  # fmt: skip
         return MonitorResult(findings)
 
 
@@ -246,5 +274,5 @@ MONITORS: dict[RuleKind, type[Monitor]] = {
     RuleKind.PRECEDENCE: PrecedenceMonitor,
     RuleKind.PII_EXPOSURE: PIIExposureMonitor,
     RuleKind.RESPONSE_OBLIGATION: ResponseObligationMonitor,
-    RuleKind.SEMANTIC: SemanticBaselineMonitor,
+    RuleKind.SEMANTIC: SemanticMonitor,
 }

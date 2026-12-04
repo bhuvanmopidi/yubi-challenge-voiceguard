@@ -59,7 +59,11 @@ never claim a call is safe when we didn't actually check it.
 | `engine/engine.py` | Runs applicable monitors, isolates monitor errors, aggregates the verdict | monitors |
 | `pipeline.py` | File → one verdict per record; duplicate handling; run summary | engine, ingest |
 | `evaluate.py` | Scores verdicts against label files (evaluation only) | – |
-| `cli.py` | `voiceguard run` / `demo` / `generate` / `schema` | all |
+| `tier1/embed.py` | Vendored static embedding model (potion-base-8M); sha256-verified at load | tokenizers, safetensors |
+| `tier1/classifier.py` | char-TF-IDF ‖ embedding → logistic regression per head; Platt; cross-family conformal bands | scikit-learn |
+| `tier1/scorer.py` | Per-call scoring shared by monitors; raises (fail-closed) if the model is unavailable | classifier |
+| `tier1/train.py` | `voiceguard train`: seeded training at Docker build time | synth, classifier |
+| `cli.py` | `voiceguard run` / `demo` / `train` / `generate` / `schema` | all |
 
 Dependencies point one way: `cli → pipeline → engine → detect/policy → schemas`. `synth` is a separate branch
 that the audit engine **never imports**, so production code cannot see labels.
@@ -129,3 +133,27 @@ applicable rule to have run cleanly. `rule_coverage` lists exactly what a `PASS`
   semantic and trigger rules first.
 - **Structural rules don't depend on wording:** `CALL_WINDOW` and `VERIFY_BEFORE_DISCLOSE`
   read metadata and platform events only, so they score 1.000 on every split.
+
+## 8. Tier 1 in the flow (P3)
+
+```
+per call ─► Tier1Scorer.begin(call)   (features computed once per speaker, shared by 7 heads)
+          ├─ statement / trigger monitors: lexicon match  OR  classifier confirm-band
+          └─ semantic monitors:            lexicon match → FAIL (source=rule)
+                                           confirm band  → FAIL (source=classifier, p)
+                                           review band   → NEEDS_REVIEW (uncertain, p)
+```
+
+Guarantees added in P3:
+
+13. **Model integrity:** the vendored embedding model and the trained classifier are both
+    sha256-checked at load. A mismatch → dependent rules `error` → `UNVERIFIED` (tested).
+14. **Version pinning of behaviour:** `policy_version = pack+lexicon hash + "+t1." + model
+    hash`, so any change to rules, word lists or model gives a new idempotency key.
+15. **Deterministic training:** two trainings from the same seed give identical scores
+    (tested). Property tests are derandomised suite-wide.
+16. **Conformal false-alarm bound (marginal):** tested as an average over 300 calibration
+    draws, which is what the theorem promises.
+
+Throughput with Tier 1: about 120 calls/s per core (vs about 700 for Tier 0 alone).
+100k calls/day ≈ 1.2 calls/s, so about 100× headroom on one core.

@@ -8,6 +8,7 @@ COPY --from=uv /uv /uvx /bin/
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     UV_PYTHON_DOWNLOADS=never \
     UV_PYTHON=/usr/local/bin/python \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
@@ -26,7 +27,12 @@ COPY src ./src
 COPY data ./data
 COPY tests ./tests
 COPY docs ./docs
+COPY models ./models
 RUN uv sync --frozen
+
+# 3) Build the Tier 1 classifier from seeded synthetic TRAIN data (no download; the
+#    embedding model is vendored and sha256-checked). Weights = f(code, seed): reproducible.
+RUN voiceguard train --out artifacts/tier1 --seed 7
 
 # Runs as the image's default user so bind-mounted ./out is writable on every host
 # (a fixed non-root UID cannot write to a root-owned host directory on Linux).

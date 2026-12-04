@@ -7,3 +7,4 @@ notes
 .ruff_cache
 .hypothesis
 *.pyc
+artifacts

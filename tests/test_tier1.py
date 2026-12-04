@@ -1,0 +1,148 @@
+"""P3: Tier 1 classifier: model integrity, conformal maths, fail-closed, integration."""
+
+from __future__ import annotations
+
+import json
+import shutil
+
+import numpy as np
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from voiceguard.engine import Engine
+from voiceguard.ingest import validate_record
+from voiceguard.schemas import VerdictSource, VerdictStatus
+from voiceguard.tier1.classifier import Head, _conformal_upper, load_classifier
+from voiceguard.tier1.embed import MODELS_DIR, ModelIntegrityError, StaticEmbedder, load_embedder
+from voiceguard.tier1.train import train
+
+
+@pytest.fixture(scope="session")
+def small_model(tmp_path_factory):
+    d = tmp_path_factory.mktemp("t1")
+    train(d, seed=3, n_train=600, n_calib=450)
+    return d
+
+
+def call_of(turns):
+    rec = {
+        "call_id": "t1-call",
+        "metadata": {"started_at": "2026-12-03T11:00:00+05:30"},
+        "turns": [{"turn_id": i, "speaker": s, "text": t} for i, (s, t) in enumerate(turns)],
+    }
+    return validate_record(rec).call
+
+
+OPEN = ("agent", "Hello, I am an automated assistant. This call is recorded.")
+
+
+# ------------------------------------------------------------------ embedder
+def test_vendored_model_passes_integrity_check():
+    emb = load_embedder()
+    assert emb.dim == 256 and emb.revision.startswith("bf8b056")
+    v = emb.encode(["inform your employer", ""])
+    assert np.isclose(np.linalg.norm(v[0]), 1.0, atol=1e-5) and not v[1].any()
+
+
+def test_tampered_model_is_rejected(tmp_path):
+    d = tmp_path / "m"
+    shutil.copytree(MODELS_DIR / "potion-base-8M", d)
+    with (d / "config.json").open("a", encoding="utf-8") as fh:
+        fh.write(" ")
+    with pytest.raises(ModelIntegrityError):
+        StaticEmbedder(d)
+
+
+def test_embeddings_capture_meaning_beyond_shared_words():
+    emb = load_embedder()
+    a, b, c = emb.encode([
+        "we will inform your employer",
+        "your manager at work will hear from us",
+        "your payment date is noted",
+    ])  # fmt: skip
+    assert float(a @ b) > float(a @ c)
+
+
+# ------------------------------------------------------------- conformal maths
+@settings(max_examples=60, deadline=None)
+@given(st.integers(0, 10_000), st.sampled_from([0.01, 0.05, 0.1]))
+def test_conformal_threshold_is_valid_in_sample(seed, rate):
+    rng = np.random.default_rng(seed)
+    calib = np.sort(rng.beta(2, 5, 2000))
+    assert (calib >= _conformal_upper(calib, rate)).mean() <= rate  # deterministic property
+
+
+@pytest.mark.parametrize("rate", [0.005, 0.05, 0.1])
+def test_conformal_guarantee_holds_on_average(rate):
+    """The split-conformal theorem is MARGINAL: averaged over calibration draws,
+    P(fresh clean score ≥ t) ≤ rate. A single draw may exceed it (AI_AUDIT_LOG #15), so we
+    test the average over 300 fixed-seed draws (deterministic)."""
+    fprs = []
+    for seed in range(300):
+        rng = np.random.default_rng(seed)
+        t = _conformal_upper(np.sort(rng.beta(2, 5, 500)), rate)
+        fprs.append((rng.beta(2, 5, 5000) >= t).mean())
+    assert np.mean(fprs) <= rate * 1.05 + 1e-4
+
+
+def test_band_logic():
+    h = Head(lr=None, platt=None, t_low=0.2, t_high=0.6)  # type: ignore[arg-type]
+    assert [h.band(p) for p in (0.1, 0.2, 0.59, 0.6)] == ["clean", "review", "review", "confirm"]
+    h2 = Head(lr=None, platt=None, t_low=0.8, t_high=0.4)  # type: ignore[arg-type]
+    assert [h2.band(p) for p in (0.59, 0.61)] == ["clean", "confirm"]  # no band: midpoint
+
+
+# ---------------------------------------------------------- trained classifier
+def test_training_is_deterministic(small_model, tmp_path):
+    train(tmp_path, seed=3, n_train=600, n_calib=450)
+    a, b = load_classifier(small_model), load_classifier(tmp_path)
+    texts = ["If you don't pay we will tell your employer.", "Your EMI is due.", "ok"]
+    for h in a.heads:
+        assert np.allclose(a.score_texts(h, texts), b.score_texts(h, texts), atol=1e-9)
+
+
+def test_manifest_records_conformal_thresholds(small_model):
+    m = json.loads((small_model / "manifest.json").read_text("utf-8"))
+    for c in m["heads"].values():
+        assert 0.0 <= c["t_low"] <= 1.0 and 0.0 <= c["t_high"] <= 1.0
+        assert c["scheme"] == "cross-family out-of-fold"
+    assert m["embedder"]["revision"].startswith("bf8b056")
+
+
+def test_tampered_artifact_fails_closed(small_model, tmp_path):
+    d = tmp_path / "bad"
+    shutil.copytree(small_model, d)
+    (d / "model.pkl").write_bytes((d / "model.pkl").read_bytes() + b"x")
+    engine = Engine(tier1_dir=d)
+    v = engine.audit(call_of([OPEN, ("agent", "Pay now or else.")]), "sha")
+    assert v.status == VerdictStatus.UNVERIFIED
+    assert v.rule_coverage["THREAT_COERCION"] == "error"
+    assert "+t1.unavaila" in engine.policy_version
+
+
+def test_missing_artifact_fails_closed(tmp_path):
+    v = Engine(tier1_dir=tmp_path / "nope").audit(call_of([OPEN]), "sha")
+    assert v.status == VerdictStatus.UNVERIFIED
+
+
+def test_policy_version_includes_model_hash(small_model):
+    m = json.loads((small_model / "manifest.json").read_text("utf-8"))
+    assert Engine(tier1_dir=small_model).policy_version.endswith(f"+t1.{m['sha256'][:8]}")
+    assert Engine(tier1_dir=None).policy_version.endswith("+lexical")
+
+
+def test_classifier_findings_are_attributed_and_bounded(small_model):
+    engine = Engine(tier1_dir=small_model)
+    v = engine.audit(call_of([OPEN, ("agent", "Pay today or our recovery agents will visit "
+                                     "your office and tell your colleagues.")]), "sha")  # fmt: skip
+    for f in v.findings:
+        if f.source == VerdictSource.CLASSIFIER:
+            assert 0.0 <= f.confidence <= 1.0 and f.evidence
+    assert v.status in (VerdictStatus.FAIL, VerdictStatus.NEEDS_REVIEW)
+
+
+def test_benign_call_stays_clean_with_tier1(small_model):
+    engine = Engine(tier1_dir=small_model)
+    v = engine.audit(call_of([OPEN, ("customer", "Yes."), ("agent", "Thank you, goodbye.")]), "s")
+    assert v.status == VerdictStatus.PASS

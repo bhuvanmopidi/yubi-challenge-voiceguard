@@ -36,9 +36,9 @@ evaluation can't be circular.
 
 | Split | Calls | Template family | Extras | Measures |
 |---|---|---|---|---|
-| `train` | 2000 | train | – | training data for Tier 1; the only text rule authors may read |
-| `calib` | 600 | train | – | probability calibration + conformal thresholds |
-| `test_id` | 600 | train | – | in-distribution score (familiar wording) |
+| `train` | 3000 | train, train_b, train_c | – | training data for Tier 1; the only text rule authors may read |
+| `calib` | 1500 | train, train_b, train_c | – | cross-family calibration + conformal thresholds (docs/TIER1.md) |
+| `test_id` | 600 | train, train_b, train_c | – | in-distribution score (familiar wording) |
 | `test_heldout` | 600 | **heldout** | 30% UTC timestamps | wording written independently (formal, Hinglish, indirect) |
 | `test_paraphrase` | 600 | **paraphrase_llm** | – | LLM rewordings of train sentences: same meaning, new words |
 | `test_adversarial` | 600 | heldout + paraphrase_llm | mutators, boundary times, prompt injections, foreign timezones | robustness under attack and ASR artefacts |
@@ -70,6 +70,8 @@ will report Wilson confidence intervals and use `--scale` to tighten them.
 | Family | File | Who / how | Allowed use |
 |---|---|---|---|
 | `train` | `synth/banks/train.yaml` | hand-written, plain English | rule development, Tier 1 training |
+| `train_b` | `synth/banks/train_b.yaml` | P3: formal call-centre English; violation concepts from the RBI FPC list of prohibited practices | Tier 1 training only |
+| `train_c` | `synth/banks/train_c.yaml` | P3: colloquial Indian English + some Hinglish | Tier 1 training only |
 | `heldout` | `synth/banks/heldout.yaml` | written separately: Hinglish, formal, indirect ("it would be unfortunate if your office came to know") | evaluation only |
 | `paraphrase_llm` | `synth/banks/paraphrase_llm.yaml` | LLM rewording of each train sentence (prompt recorded in the file header) | evaluation only |
 

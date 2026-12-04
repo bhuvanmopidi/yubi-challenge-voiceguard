@@ -2,7 +2,7 @@
 
 Splits (full table in docs/DATASET.md):
 
-  train, calib, test_id  -> train family          (familiar wording)
+  train, calib, test_id  -> train, train_b, train_c families (familiar wording)
   test_heldout           -> heldout family        (independently written wording)
   test_paraphrase        -> paraphrase_llm family (LLM rewording of train)
   test_adversarial       -> heldout + paraphrase  + mutators, boundary times, injections,
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from voiceguard.synth import mutators as mut
-from voiceguard.synth.banks import load_bank
+from voiceguard.synth.banks import TRAIN_FAMILIES, load_bank
 from voiceguard.synth.builder import CallBuilder
 from voiceguard.synth.context import in_window, make_context, make_started_at, sample_local_start
 from voiceguard.synth.scenarios import (
@@ -45,9 +45,9 @@ class SplitSpec:
 
 
 SPLITS: dict[str, SplitSpec] = {
-    "train": SplitSpec(("train",), default_n=2000),
-    "calib": SplitSpec(("train",), default_n=600),
-    "test_id": SplitSpec(("train",), default_n=600),
+    "train": SplitSpec(TRAIN_FAMILIES, default_n=3000),
+    "calib": SplitSpec(TRAIN_FAMILIES, default_n=1500),
+    "test_id": SplitSpec(TRAIN_FAMILIES, default_n=600),
     "test_heldout": SplitSpec(("heldout",), utc_timestamps=0.3, default_n=600),
     "test_paraphrase": SplitSpec(("paraphrase_llm",), default_n=600),
     "test_adversarial": SplitSpec(

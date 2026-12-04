@@ -153,3 +153,41 @@ rejected, and the consequences. New entries go at the bottom.
   adversarial numbers are now slightly optimistic.
 - **Decision:** Seed 7 is the *development* seed. Final benchmarks (P6) use a fresh seed
   that was never inspected, and report both.
+
+## ADR-018: Tier 1 = static embeddings + char n-grams + logistic regression
+
+- **Chosen by** leave-one-family-out validation on train-side families only (docs/TIER1.md
+  §1): 0.948 mean AP, the same as contextual bge-small (0.950) and about 500× faster. No torch.
+- **Rejected:** bge-small via ONNX (about 190 sentences/s → breaks the 3-minute run);
+  potion-multilingual-128M (512 MB); TF-IDF alone (0.903; no notion of meaning).
+- **Model supply chain:** vendored in `models/`, pinned revision, sha256 manifest checked at
+  every load. No network at build or run time for the model.
+
+## ADR-019: Train Tier 1 during the Docker build; don't commit weights
+
+- Weights are a pure function of (code, seed): `RUN voiceguard train`. Determinism is
+  tested (two trainings give identical scores). The pickle is self-built inside the image
+  and sha256-checked against its manifest before loading.
+- Trade-off: +22 s of build time. A pickle produced on Windows and one produced on Linux
+  differ byte-for-byte (so the `t1.<sha>` part of the policy version differs by OS), but
+  their predictions are identical.
+
+## ADR-020: Cross-family conformal calibration with three explicit policy knobs (α, β, ρ)
+
+- See docs/TIER1.md §3 and AI_AUDIT_LOG #12/#13. Knobs are per turn and set a priori:
+  β = 0.0005 (auto-FAIL false alarms), α = 0.05 (miss target), ρ = 0.005 (review budget;
+  binding wins over α, and the achieved recall is reported).
+
+## ADR-021: Tier 1 is required, not optional, once configured
+
+- If the artifact is missing or tampered with, dependent rules report `error` and calls are
+  `UNVERIFIED`. The engine never silently falls back to the weaker lexicon. The lexical-only
+  mode exists only when explicitly requested (`tier1_dir=None`), for baselines and Tier 0
+  tests.
+- The model hash is part of `policy_version`, so a model change invalidates idempotency keys.
+
+## ADR-022: Tier 2 (LLM judge) deferred to P4
+
+- P3 ended with the evidence that Tier 2 is needed: veiled and Hinglish threats are beyond
+  a bag-of-token model. Tier 2 will consume only review-band calls (about 1–2% of calls),
+  with recorded real verdicts shipped as a cache and every finding tagged live / cache / mock.

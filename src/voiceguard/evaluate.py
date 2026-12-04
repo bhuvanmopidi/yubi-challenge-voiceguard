@@ -27,7 +27,9 @@ def score(
 ) -> dict[str, Any]:
     verdicts = {v["call_id"]: v for v in _load_jsonl(Path(verdicts_path))}
     labels = _load_jsonl(Path(labels_path))
-    counts: dict[str, dict[str, int]] = defaultdict(lambda: dict(tp=0, fp=0, fn=0, tn=0, review=0))
+    counts: dict[str, dict[str, int]] = defaultdict(
+        lambda: dict(tp=0, fp=0, fn=0, tn=0, review=0, review_pos=0)
+    )
     missing = 0
     call_level = dict(tp=0, fp=0, fn=0, tn=0)
     for lab in labels:
@@ -40,9 +42,10 @@ def score(
         truth = set(lab["violations"])
         for r in rule_ids:
             c = counts[r]
-            if r in uncertain and r not in confirmed:
-                c["review"] += 1
             pred, true = r in confirmed, r in truth
+            if r in uncertain and not pred:
+                c["review"] += 1
+                c["review_pos"] += int(true)  # a real violation a human will see
             c["tp" if pred and true else "fp" if pred else "fn" if true else "tn"] += 1
         pred_call, true_call = v["status"] == "FAIL", bool(truth)
         key = (
@@ -54,10 +57,17 @@ def score(
         p = c["tp"] / (c["tp"] + c["fp"]) if c["tp"] + c["fp"] else None
         r = c["tp"] / (c["tp"] + c["fn"]) if c["tp"] + c["fn"] else None
         f1 = 2 * p * r / (p + r) if p and r else (0.0 if p is not None and r is not None else None)
-        return {**c, "precision": p, "recall": r, "f1": f1}
+        npos = c["tp"] + c["fn"]
+        # caught = confirmed OR sent to human review (the violation reaches a person)
+        caught = (c["tp"] + c.get("review_pos", 0)) / npos if npos else None
+        return {**c, "precision": p, "recall": r, "f1": f1, "caught_incl_review": caught}
 
+    n_review = sum(
+        1 for lab in labels if verdicts.get(lab["call_id"], {}).get("status") == "NEEDS_REVIEW"
+    )
     return {
         "n_labels": len(labels),
+        "call_review_rate": n_review / len(labels) if labels else 0.0,
         "missing_verdicts": missing,
         "per_rule": {r: prf(counts[r]) for r in rule_ids},
         "call_level": prf(call_level),

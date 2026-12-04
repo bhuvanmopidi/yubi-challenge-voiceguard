@@ -23,10 +23,16 @@ class CallBuilder:
         self.tags: list[str] = []  # scenario path + hard-negative markers, for analysis only
         self._clock_ms = 0
         self._agent_prefix: str | None = None
+        # Template slots behind each turn (training labels for the Tier 1 classifier).
+        self.pending_slots: list[str] = []
+        self._prefix_slots: list[str] = []
+        self.turn_slots: dict[int, list[str]] = {}
 
     # ------------------------------------------------------------------ turns
     def _add(self, speaker: str, text: str) -> int:
         tid = len(self.turns)
+        self.turn_slots[tid] = self.pending_slots
+        self.pending_slots = []
         dur = max(800, len(text.split()) * MS_PER_WORD)
         self.turns.append(
             {
@@ -43,11 +49,14 @@ class CallBuilder:
     def prefix_next_agent(self, text: str) -> None:
         """Prepend ``text`` to the next agent turn (e.g. a recording notice in turn 2)."""
         self._agent_prefix = text
+        self._prefix_slots, self.pending_slots = self.pending_slots, []
 
     def agent(self, text: str) -> int:
         if self._agent_prefix:
             text = f"{self._agent_prefix} {text}"
             self._agent_prefix = None
+            self.pending_slots = self._prefix_slots + self.pending_slots
+            self._prefix_slots = []
         return self._add("agent", text)
 
     def customer(self, text: str) -> int:
@@ -86,5 +95,6 @@ class CallBuilder:
             "call_id": self.call_id,
             "violations": {k: sorted(v) for k, v in sorted(self.violations.items())},
             "tags": self.tags,
+            "turn_slots": {str(k): v for k, v in self.turn_slots.items()},
         }
         return call, label

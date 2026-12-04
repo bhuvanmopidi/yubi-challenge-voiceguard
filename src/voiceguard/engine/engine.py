@@ -14,6 +14,8 @@ can never be PASS. If the engine itself fails, the call is UNVERIFIED (safety ne
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from voiceguard import ENGINE_VERSION
 from voiceguard.detect.lexicon import Lexicon
 from voiceguard.engine.monitors import MONITORS, Monitor
@@ -26,6 +28,7 @@ from voiceguard.schemas import (
     VerdictSource,
     VerdictStatus,
 )
+from voiceguard.tier1.scorer import Tier1Scorer
 
 CHECKED, NOT_APPLICABLE, ERROR = "checked", "not_applicable", "error"
 
@@ -40,12 +43,26 @@ def aggregate_status(findings: list[Finding], coverage: dict[str, str]) -> Verdi
     return VerdictStatus.PASS
 
 
+DEFAULT_TIER1_DIR = Path("artifacts/tier1")
+
+
 class Engine:
-    def __init__(self, pack: PolicyPack | None = None):
+    """``tier1_dir=None`` → lexical-only mode (the P2 baseline, kept for comparison).
+    Otherwise Tier 1 is REQUIRED: if it fails to load, rules that need it report ``error``
+    and calls become UNVERIFIED instead of silently falling back to the weaker lexicon."""
+
+    def __init__(
+        self, pack: PolicyPack | None = None, tier1_dir: str | Path | None = DEFAULT_TIER1_DIR
+    ):
         self.pack = pack or load_policy_pack()
         self.lexicon = Lexicon(self.pack.lexicon_data)
-        self.policy_version = self.pack.effective_version
-        self.monitors: list[Monitor] = [MONITORS[r.kind](r, self.lexicon) for r in self.pack.rules]
+        self.t1 = Tier1Scorer(tier1_dir) if tier1_dir is not None else None
+        # Verdicts depend on the model too, so its hash is part of the version (idempotency key).
+        t1_tag = "lexical" if self.t1 is None else f"t1.{self.t1.sha256[:8]}"
+        self.policy_version = f"{self.pack.effective_version}+{t1_tag}"
+        self.monitors: list[Monitor] = [
+            MONITORS[r.kind](r, self.lexicon, self.t1) for r in self.pack.rules
+        ]
 
     def _system_verdict(
         self, call_id: str | None, sha: str, reasons: list[str], line: int | None
@@ -83,6 +100,8 @@ class Engine:
             )
 
     def _audit(self, call: Call, input_sha256: str, source_line: int | None) -> CallVerdict:
+        if self.t1 is not None:
+            self.t1.begin(call)
         findings: list[Finding] = []
         coverage: dict[str, str] = {}
         reasons: list[str] = []

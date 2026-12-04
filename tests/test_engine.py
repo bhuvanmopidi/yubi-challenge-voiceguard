@@ -1,4 +1,4 @@
-"""P2: Tier 0 monitors, fail-closed aggregation, pipeline accounting, privacy, metamorphic."""
+"""P2: Tier 0 monitors (lexical-only), fail-closed aggregation, pipeline, privacy, metamorphic."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from voiceguard.synth import generate_split
 from voiceguard.synth.mutators import timezone_reexpress
 
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = Engine()
+ENGINE = Engine(tier1_dir=None)
 OPEN_OK = "Hello, I am an automated assistant from Acme. This call is recorded. Is this Ravi?"
 
 
@@ -168,7 +168,7 @@ def test_customer_may_say_own_pii_but_agent_may_not():
 
 # ----------------------------------------------------------- fail-closed
 def test_monitor_error_fails_closed(monkeypatch):
-    engine = Engine()
+    engine = Engine(tier1_dir=None)
     mon = next(m for m in engine.monitors if m.rule.id == "PII_EXPOSURE")
 
     def boom(call):
@@ -182,7 +182,7 @@ def test_monitor_error_fails_closed(monkeypatch):
 
 
 def test_monitor_error_does_not_hide_a_real_violation(monkeypatch):
-    engine = Engine()
+    engine = Engine(tier1_dir=None)
     mon = next(m for m in engine.monitors if m.rule.id == "PII_EXPOSURE")
     monkeypatch.setattr(mon, "check", lambda call: 1 / 0)
     v = engine.audit(make_call(CLEAN, started="2026-12-03T22:00:00+05:30"), "sha")
@@ -190,7 +190,7 @@ def test_monitor_error_does_not_hide_a_real_violation(monkeypatch):
 
 
 def test_engine_level_crash_is_unverified(monkeypatch):
-    engine = Engine()
+    engine = Engine(tier1_dir=None)
     monkeypatch.setattr(engine, "_audit", lambda *a: 1 / 0)
     assert engine.audit(make_call(CLEAN), "sha").status == VerdictStatus.UNVERIFIED
 
@@ -249,7 +249,7 @@ def test_invariant_one_verdict_per_record_on_fuzzed_input(tmp_path_factory, blob
 def test_audit_is_deterministic(tmp_path):
     p = _jsonl(tmp_path, [c for c, _ in generate_split("test_adversarial", 40, 2)])
     audit_file(p, tmp_path / "a.jsonl", ENGINE)
-    audit_file(p, tmp_path / "b.jsonl", Engine())
+    audit_file(p, tmp_path / "b.jsonl", Engine(tier1_dir=None))
     assert (tmp_path / "a.jsonl").read_bytes() == (tmp_path / "b.jsonl").read_bytes()
 
 

@@ -6,8 +6,12 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies are pinned exactly; uv.lock pins the full transitive tree with hashes.
 dependencies = [
+    "numpy==2.5.5",
     "pydantic==2.12.5",
     "pyyaml==6.0.3",         # policy pack + template banks
+    "scikit-learn==1.9.1",   # Tier 1 logistic regression + TF-IDF
+    "safetensors==0.8.0",    # loads the vendored static embedding matrix
+    "tokenizers==0.23.3",    # tokenizer for the vendored embedding model
     "tzdata==2025.2",        # IANA timezone database; Windows and slim images do not ship one
 ]
 
