@@ -1,0 +1,258 @@
+{
+  "$defs": {
+    "CallMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "agent_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Agent Id"
+        },
+        "campaign_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Campaign Id"
+        },
+        "customer_timezone": {
+          "default": "Asia/Kolkata",
+          "description": "IANA zone of the customer. The calling window is evaluated in this zone.",
+          "title": "Customer Timezone",
+          "type": "string"
+        },
+        "direction": {
+          "$ref": "#/$defs/Direction",
+          "default": "outbound"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ended At"
+        },
+        "language": {
+          "default": "en",
+          "description": "BCP-47-ish tag, e.g. en, hi-en",
+          "maxLength": 16,
+          "title": "Language",
+          "type": "string"
+        },
+        "started_at": {
+          "description": "Call start as ISO-8601 with UTC offset, e.g. 2026-12-04T10:15:00+05:30. Naive timestamps are rejected: the calling-window rule needs a timezone.",
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        },
+        "use_case": {
+          "$ref": "#/$defs/UseCase",
+          "default": "other"
+        }
+      },
+      "required": [
+        "started_at"
+      ],
+      "title": "CallMetadata",
+      "type": "object"
+    },
+    "Direction": {
+      "enum": [
+        "outbound",
+        "inbound"
+      ],
+      "title": "Direction",
+      "type": "string"
+    },
+    "Event": {
+      "additionalProperties": true,
+      "description": "Something the agent *platform* did, as opposed to something said.\n\nExamples: ``identity_verified``, ``tool_call`` (name=disclose_balance), ``escalated_to_human``.\n``type`` is an open string so new event kinds don't need a schema change; policies\ndecide which types matter.",
+      "properties": {
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "turn_id": {
+          "description": "The turn during/after which the event happened.",
+          "minimum": 0,
+          "title": "Turn Id",
+          "type": "integer"
+        },
+        "type": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "turn_id"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "Speaker": {
+      "enum": [
+        "agent",
+        "customer",
+        "system"
+      ],
+      "title": "Speaker",
+      "type": "string"
+    },
+    "Turn": {
+      "additionalProperties": true,
+      "properties": {
+        "asr_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Asr Confidence"
+        },
+        "end_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Ms"
+        },
+        "speaker": {
+          "$ref": "#/$defs/Speaker"
+        },
+        "start_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Ms"
+        },
+        "text": {
+          "maxLength": 20000,
+          "title": "Text",
+          "type": "string"
+        },
+        "turn_id": {
+          "description": "Position in the call; strictly increasing.",
+          "minimum": 0,
+          "title": "Turn Id",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turn_id",
+        "speaker",
+        "text"
+      ],
+      "title": "Turn",
+      "type": "object"
+    },
+    "UseCase": {
+      "enum": [
+        "collections",
+        "lending",
+        "kyc",
+        "wealth_advisory",
+        "other"
+      ],
+      "title": "UseCase",
+      "type": "string"
+    }
+  },
+  "additionalProperties": true,
+  "properties": {
+    "call_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9._:\\-]+$",
+      "title": "Call Id",
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/Event"
+      },
+      "maxItems": 5000,
+      "title": "Events",
+      "type": "array"
+    },
+    "metadata": {
+      "$ref": "#/$defs/CallMetadata"
+    },
+    "schema_version": {
+      "default": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/Turn"
+      },
+      "maxItems": 5000,
+      "minItems": 1,
+      "title": "Turns",
+      "type": "array"
+    }
+  },
+  "required": [
+    "call_id",
+    "metadata",
+    "turns"
+  ],
+  "title": "Call",
+  "type": "object"
+}

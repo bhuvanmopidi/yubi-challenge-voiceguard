@@ -1,0 +1,9 @@
+.git
+.venv
+out
+notes
+**/__pycache__
+.pytest_cache
+.ruff_cache
+.hypothesis
+*.pyc

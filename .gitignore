@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+out/
+# private interview-prep notes (not part of the submission)
+notes/
+# secrets
+.env

@@ -1,0 +1,126 @@
+# VoiceGuard: Safety & Invariant Verification for AI Voice Agents
+
+> Yubi Engineering Campus Challenge, **Problem 4: AI Voice Agent Safety & Invariant Verification**
+
+VoiceGuard audits transcripts from AI voice agents (lending, collections, KYC and
+wealth-advisory calls in India) against a versioned policy pack. Every call gets exactly one
+verdict: `PASS`, `FAIL`, `NEEDS_REVIEW` or `UNVERIFIED`. Each verdict carries evidence that
+points to specific turns, and says where it came from (`rule`, `classifier`, `llm_live`,
+`llm_cache` or `llm_mock`).
+
+The design is **fail-closed**. If a call can't be checked because of bad input, an internal
+error or a timeout, it becomes `UNVERIFIED`. It is never silently counted as `PASS`.
+
+---
+
+## Quick start
+
+| Goal | Command |
+|---|---|
+| **Build and run end to end (Docker, one command)** | `make run` |
+| Same thing without `make` | `docker build -t voiceguard . && docker run --rm -v "$PWD/out:/app/out" voiceguard` |
+| Run the test suite in Docker | `make test-docker` |
+| Run locally without Docker (needs [uv](https://docs.astral.sh/uv/)) | `uv run voiceguard run --input data/samples/calls.jsonl --out out` |
+| Run tests locally | `uv run pytest` |
+| Print the input JSON Schema | `uv run voiceguard schema` |
+
+Outputs are written to `out/`:
+
+- `verdicts.jsonl`: one `CallVerdict` per input record
+- `ingest_report.json`: counts of valid and rejected records, and why records were rejected
+
+To run on your own data, mount it and pass `--input`:
+
+```bash
+docker run --rm -v "$PWD/mydata:/data" -v "$PWD/out:/app/out" voiceguard \
+    voiceguard run --input /data/calls.jsonl --out /app/out
+```
+
+---
+
+## Input contract (summary)
+
+The input is **JSONL** (one call per line) or **JSON** (one call object, or a list of them).
+The full specification is in [docs/INPUT_FORMAT.md](docs/INPUT_FORMAT.md). The generated JSON
+Schema is in [docs/schema/call.schema.json](docs/schema/call.schema.json).
+
+```jsonc
+{
+  "call_id": "c-000123",                       // required, [A-Za-z0-9._:-], ≤128 chars
+  "metadata": {
+    "started_at": "2026-12-04T10:15:00+05:30", // required, ISO-8601 WITH UTC offset
+    "customer_timezone": "Asia/Kolkata",       // IANA zone, default Asia/Kolkata
+    "use_case": "collections",                 // collections|lending|kyc|wealth_advisory|other
+    "direction": "outbound", "language": "hi-en"
+  },
+  "turns": [                                   // required, ≥1, turn_id strictly increasing
+    {"turn_id": 0, "speaker": "agent", "text": "Hello, I am an automated assistant..."}
+  ],
+  "events": [                                  // optional: platform actions, tied to a turn
+    {"type": "identity_verified", "turn_id": 3},
+    {"type": "tool_call", "name": "disclose_dues", "turn_id": 4}
+  ]
+}
+```
+
+What happens to **invalid records**: they are never dropped and never crash the run. Each one
+becomes an `UNVERIFIED` verdict with readable reasons (field path + message) and the input line
+number. Unknown extra fields are allowed and ignored.
+
+---
+
+## Architecture (execution flow)
+
+```
+ calls.jsonl ──► Ingest & validate ──► Normalize ──► Policy engine ──► Verdict aggregator ──► out/
+                 (schemas.py,          (spoken       Tier 0 rules      PASS/FAIL/            verdicts.jsonl
+                  ingest.py)            digits,      Tier 1 classifier NEEDS_REVIEW/        report.html
+                  bad record →          ASR noise)   Tier 2 LLM judge  UNVERIFIED +         metrics.json
+                  UNVERIFIED                         (cascade)         evidence
+```
+
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design decisions and their
+trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md).
+
+### Build status
+
+| Phase | Scope | Status |
+|---|---|---|
+| P0 | Repo, pinned deps, Docker, input contract, never-crash ingest | ✅ done |
+| P1 | Policy catalogue, synthetic call generator, adversarial mutators | ⏳ |
+| P2 | Tier 0 deterministic monitors, verdict aggregation, fail-closed | ⏳ |
+| P3 | Tier 1 classifier, calibration, conformal thresholds, Tier 2 judge | ⏳ |
+| P4 | Batch runtime, idempotent store | ⏳ |
+| P5 | Invariant / property / metamorphic test suite | ⏳ |
+| P6 | Benchmarks + HTML report | ⏳ |
+
+---
+
+## Repository layout
+
+```
+├── README.md            this file: execution flow and run commands
+├── SUBMISSION.md        technical write-up (≤800 words, challenge template)
+├── AI_AUDIT_LOG.md      running log of AI-assistant mistakes and how they were fixed
+├── Dockerfile           production image (base images pinned by digest)
+├── Makefile             one-command entry points
+├── pyproject.toml       project metadata, exact dependency pins
+├── uv.lock              full transitive lockfile with hashes
+├── src/voiceguard/      the codebase
+│   ├── schemas.py         input and output data contracts
+│   ├── ingest.py          file reading + validation (never raises on bad content)
+│   └── cli.py             `voiceguard` command
+├── tests/               unit, edge-case, property-based and invariant tests
+├── data/samples/        small hand-written example calls (valid and malformed)
+└── docs/                architecture, input format, decisions, phase notes
+```
+
+## Reproducibility
+
+- Python is pinned to 3.12 (`.python-version`, `requires-python`).
+- The Docker base images are pinned **by sha256 digest**: `python:3.12.15-slim-bookworm` and
+  `ghcr.io/astral-sh/uv:0.13.1`.
+- Direct dependencies are pinned with `==` in `pyproject.toml`. Every transitive dependency is
+  pinned with hashes in `uv.lock`. The Docker build runs `uv sync --frozen`, so it fails instead
+  of silently re-resolving if the lockfile and `pyproject.toml` disagree.
+- Runs are deterministic. There is no network access at runtime and all randomness is seeded.
