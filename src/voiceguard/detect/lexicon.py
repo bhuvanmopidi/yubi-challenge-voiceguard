@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from voiceguard.detect.normalize import normalize, vocabulary_from_patterns
+from voiceguard.detect.pii import register_identifiers
 
 
 @dataclass(frozen=True)
@@ -29,8 +30,10 @@ class PatternSet:
 class Lexicon:
     def __init__(self, data: dict[str, Any]):
         self.version: str = data.get("version", "none")
-        self.statements = {k: self._compile(k, v) for k, v in data.get("statements", {}).items()}
-        self.triggers = {k: self._compile(k, v) for k, v in data.get("triggers", {}).items()}
+        # statements / triggers: a list of patterns, or {patterns: [...], negations: [...]}
+        self.statements = {k: self._group(k, v) for k, v in data.get("statements", {}).items()}
+        self.triggers = {k: self._group(k, v) for k, v in data.get("triggers", {}).items()}
+        register_identifiers(data.get("identifiers", {}))  # new ID types are config-only
         self.semantic = {
             k: self._compile(k, v["patterns"], v.get("negations", []))
             for k, v in data.get("semantic_baseline", {}).items()
@@ -42,6 +45,12 @@ class Lexicon:
             for p in (*ps.patterns, *ps.negations)
         ]
         self.vocab = vocabulary_from_patterns(sources)
+
+    @classmethod
+    def _group(cls, name: str, v: Any) -> PatternSet:
+        if isinstance(v, dict):
+            return cls._compile(name, v["patterns"], v.get("negations", []))
+        return cls._compile(name, v)
 
     @staticmethod
     def _compile(name: str, patterns: list[str], negations: list[str] | None = None) -> PatternSet:

@@ -20,7 +20,7 @@ from datetime import time
 from typing import Any
 
 from voiceguard.detect.lexicon import Lexicon
-from voiceguard.detect.pii import detect_pii, redact, redaction_spans
+from voiceguard.detect.pii import detect_pii, identifier_kinds, redact, redaction_spans
 from voiceguard.policy.models import Rule, RuleKind
 from voiceguard.schemas import Call, Evidence, Finding, Speaker, Turn, VerdictSource
 from voiceguard.tier1.scorer import Tier1Scorer
@@ -77,10 +77,13 @@ class Monitor:
         self.use_cases: frozenset[str] = frozenset()  # use cases the pack declares (engine)
 
     def detected(self, head: str, patterns: Any, turn: Turn) -> bool:
-        """Lexicon match OR confident classifier score (statements and triggers)."""
+        """Lexicon match OR confident classifier score (statements and triggers). A name
+        with no trained classifier head (e.g. a rule added in YAML) uses the word list only."""
         if patterns.search(self.lex.norm(turn.text)):
             return True
-        return self.t1 is not None and self.t1.band(head, turn.turn_id)[0] == "confirm"
+        if self.t1 is None or not self.t1.has_head(head):
+            return False
+        return self.t1.band(head, turn.turn_id)[0] == "confirm"
 
     def check(self, call: Call) -> MonitorResult:  # pragma: no cover - interface
         raise NotImplementedError
@@ -89,8 +92,25 @@ class Monitor:
         """Input facts this rule can't be checked without (see adapt.py, per-rule degradation)."""
         return frozenset()
 
+    def config_errors(self) -> list[str]:
+        """Problems with this rule's YAML params, checked when the engine starts, so a typo in a
+        config-only change fails loudly at load time instead of erroring on every call."""
+        return []
+
+    def _need_param(self, *names: str) -> list[str]:
+        return [f"missing param '{n}'" for n in names if n not in self.p]
+
 
 class CallingWindowMonitor(Monitor):
+    def config_errors(self) -> list[str]:
+        errs = self._need_param("start", "end")
+        for k in ("start", "end"):
+            try:
+                time.fromisoformat(str(self.p.get(k, "00:00")))
+            except ValueError:
+                errs.append(f"param '{k}' must be HH:MM, got {self.p.get(k)!r}")
+        return errs
+
     def needs(self) -> frozenset[str]:
         return frozenset({"started_at", "customer_timezone"})
 
@@ -110,6 +130,12 @@ class CallingWindowMonitor(Monitor):
 
 
 class OpeningDisclosureMonitor(Monitor):
+    def config_errors(self) -> list[str]:
+        errs = self._need_param("within_agent_turns", "statement")
+        if not errs and self.p["statement"] not in self.lex.statements:
+            errs.append(f"statement '{self.p['statement']}' is not in the lexicon")
+        return errs
+
     def check(self, call: Call) -> MonitorResult:
         n = int(self.p["within_agent_turns"])
         statement = self.lex.statements[self.p["statement"]]
@@ -150,6 +176,11 @@ class PrecedenceMonitor(Monitor):
 
 
 class PIIExposureMonitor(Monitor):
+    def config_errors(self) -> list[str]:
+        known = set(identifier_kinds())
+        bad = sorted(set(self.p.get("identifiers", [])) - known)
+        return [f"unknown identifier(s) {bad}; known: {sorted(known)}"] if bad else []
+
     def check(self, call: Call) -> MonitorResult:
         speakers = {Speaker(s) for s in self.p.get("speakers", ["agent"])}
         kinds = set(self.p.get("identifiers", ["aadhaar", "pan", "card"]))
@@ -185,23 +216,62 @@ class PIIExposureMonitor(Monitor):
 
 
 class ResponseObligationMonitor(Monitor):
-    """After a customer trigger, a satisfying event must occur within N agent turns.
+    """After a customer trigger, a satisfying event OR agent statement must occur within N
+    agent turns.
+
+    ``satisfied_by`` (YAML) lists any mix of
+      ``{type: <event type>, name: <optional event name>}``  a platform event, and
+      ``{statement: <lexicon statement>}``                    an AGENT turn that says it.
 
     Counting: the obligation opens at the trigger turn. Each later agent turn increments a
-    counter. A satisfying event on any turn from the trigger up to the current agent turn
-    closes it. If N agent turns pass without one → violation. If the call ends before N
+    counter. A satisfying event or statement on any turn from the trigger up to the current
+    agent turn closes it. If N agent turns pass without one → violation. If the call ends before N
     agent turns with the obligation still open → *uncertain* (NEEDS_REVIEW): the customer
     may have hung up, and we can't tell from the transcript.
     """
 
     def needs(self) -> frozenset[str]:
-        return frozenset({"events"})
+        # only rules that can be satisfied by a platform event depend on the events list
+        uses_events = any("type" in spec for spec in self.p.get("satisfied_by", []))
+        return frozenset({"events"}) if uses_events else frozenset()
+
+    def config_errors(self) -> list[str]:
+        errs = self._need_param("trigger", "satisfied_by", "within_agent_turns")
+        if errs:
+            return errs
+        if self.p["trigger"] not in self.lex.triggers:
+            errs.append(f"trigger '{self.p['trigger']}' is not in the lexicon")
+        n = self.p["within_agent_turns"]
+        if not (isinstance(n, int) and not isinstance(n, bool) and n >= 1):
+            errs.append(f"within_agent_turns must be an integer >= 1, got {n!r}")
+        specs = self.p["satisfied_by"]
+        if not isinstance(specs, list) or not specs:
+            return [*errs, "satisfied_by must be a non-empty list"]
+        for spec in specs:
+            if not isinstance(spec, dict) or ("type" in spec) == ("statement" in spec):
+                errs.append(f"satisfied_by entry needs exactly one of type / statement: {spec!r}")
+            elif "statement" in spec and spec["statement"] not in self.lex.statements:
+                errs.append(f"statement '{spec['statement']}' is not in the lexicon")
+        return errs
 
     def _satisfies(self, e: Any) -> bool:
         for spec in self.p["satisfied_by"]:
+            if "type" not in spec:
+                continue
             if e.type == spec["type"] and (spec.get("name") is None or e.name == spec["name"]):
                 return True
         return False
+
+    def _statement_turns(self, call: Call) -> set[int]:
+        names = [spec["statement"] for spec in self.p["satisfied_by"] if "statement" in spec]
+        if not names:
+            return set()
+        return {
+            t.turn_id
+            for t in call.turns
+            if t.speaker == Speaker.AGENT
+            and any(self.detected(n, self.lex.statements[n], t) for n in names)
+        }
 
     def check(self, call: Call) -> MonitorResult:
         n = int(self.p["within_agent_turns"])
@@ -209,7 +279,9 @@ class ResponseObligationMonitor(Monitor):
         # band="trigger": with Tier 2 available, the LLM confirms the customer really made the
         # request before the violation stands (ADR-041). Offline: unchanged.
         trigger_band = "trigger" if self.p.get("llm_confirm_trigger") else None
-        sat_turns = sorted({e.turn_id for e in call.events if self._satisfies(e)})
+        sat_turns = sorted(
+            {e.turn_id for e in call.events if self._satisfies(e)} | self._statement_turns(call)
+        )
         findings: list[Finding] = []
         open_at: int | None = None
         agent_seen: list[int] = []
@@ -274,8 +346,8 @@ class SemanticMonitor(Monitor):
                 ev = [_turn_ev(call, t.turn_id)]
                 findings.append(_finding(self.rule, "Lexicon match.", ev, band="lexicon"))
                 continue
-            if self.t1 is None:
-                continue
+            if self.t1 is None or not self.t1.has_head(self.rule.id):
+                continue  # no classifier for this rule (lexical-only mode, or added in YAML)
             recall = self.screening.recall_for(call.metadata.use_case) if self.screening else None
             if self.screening and call.metadata.use_case not in self.use_cases:
                 recall = self.screening.max_recall()  # unknown use case → most cautious screen

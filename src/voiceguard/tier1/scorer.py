@@ -93,6 +93,13 @@ class Tier1Scorer:
                 self._cache[h] = {t.turn_id: float(p) for t, p in zip(turns, probs[h], strict=True)}
         return self._cache[head]
 
+    @staticmethod
+    def has_head(head: str) -> bool:
+        """Was a classifier head ever trained for this name? (static list, independent of
+        whether the model loaded). A rule added in YAML has none → it uses its word list
+        only. A KNOWN head whose model failed to load still raises in ``band`` → fail-closed."""
+        return head in HEADS
+
     def band(
         self, head: str, turn_id: int, screen_recall: float | None = None
     ) -> tuple[str, float]:

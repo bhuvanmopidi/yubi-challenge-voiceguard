@@ -111,6 +111,9 @@ class Engine:
         self.monitors: list[Monitor] = [
             MONITORS[r.kind](r, self.lexicon, self.t1) for r in self.pack.rules
         ]
+        problems = [f"{m.rule.id}: {e}" for m in self.monitors for e in m.config_errors()]
+        if problems:  # a config-only change with a typo fails at startup, not on every call
+            raise ValueError("invalid policy pack: " + "; ".join(problems))
         for m in self.monitors:  # risk-based screening: target recall per use case
             m.screening = self.pack.tier2_screening
             m.use_cases = self.pack.use_cases

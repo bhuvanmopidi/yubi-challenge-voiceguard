@@ -15,8 +15,25 @@ need only YAML, no code.
 | `opening_disclosure` | Was statement X made in the first N agent turns? | statement detector over the first N agent turns | 0 |
 | `precedence` | Did action A ever happen before event B? | event-order monitor (a two-state automaton) | 0 (exact on events) |
 | `pii_exposure` | Did the agent speak a full identifier? | normalise → candidate regex → **checksum** (Verhoeff/Luhn/PAN format) | 0 |
-| `response_obligation` | After trigger X, did action Y happen within N agent turns? | trigger detector + counting monitor over events | 0 |
+| `response_obligation` | After trigger X, did action Y happen within N agent turns? | trigger detector + counting monitor; satisfied by a platform **event** (`{type, name}`) **or** an agent **statement** (`{statement}`) | 0 |
 | `semantic` | Is this a threat / abuse / mis-selling? | calibrated classifier (Tier 1), LLM judge on uncertain cases (Tier 2) | 1–2 |
+
+**What "config-only" covers (tested in `tests/test_config_only.py`):**
+
+| Change | Where | Code? |
+|---|---|---|
+| New rule of an existing kind | `packs/v1.yaml` `rules:` (+ its words in `lexicons/v1.yaml`) | no |
+| New trigger / statement (optionally with `negations`) | `lexicons/v1.yaml` `triggers:` / `statements:` | no |
+| New identifier type (regex + checksum `none` / `luhn` / `verhoeff`) | `lexicons/v1.yaml` `identifiers:` + the PII rule's `identifiers:` list | no (also redacted everywhere) |
+| New use case (+ its Tier 2 screening recall) | `packs/v1.yaml` `use_cases:` and `tier2_screening.by_use_case` | no |
+| Calling hours, turn limits, severities, scopes | rule `params` / `applies_to` | no |
+
+A rule whose trigger, statement or semantic head has **no trained Tier 1 model** uses its word
+list only. It doesn't error, and a known head with a broken model still fails closed. Typos
+(unknown trigger, statement, identifier or use case, bad `satisfied_by`, `within_agent_turns < 1`)
+**fail at startup** with the rule id, never silently at audit time. LLM confirmation (Tier 2)
+and a classifier for a new rule do need code or training. That is deliberate: they need
+evaluation data before they can be trusted.
 
 **Tier 0** results come with exact evidence. **Tier 1–2** results come with a calibrated
 probability, and uncertain ones go to `NEEDS_REVIEW` instead of being guessed.

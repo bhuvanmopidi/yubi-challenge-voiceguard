@@ -22,7 +22,9 @@ Pipeline for one turn:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from voiceguard import checksums
 
@@ -102,6 +104,46 @@ def _runs(text: str) -> list[list[_Piece]]:
     return runs
 
 
+BUILTIN_KINDS = ("aadhaar", "pan", "card")
+_CHECKSUMS: dict[str, Callable[[str], bool]] = {
+    "none": lambda _s: True,
+    "luhn": checksums.luhn_valid,  # applied to the digits of the match
+    "verhoeff": checksums.verhoeff_valid,
+}
+# Identifier types added in YAML (lexicon ``identifiers:``): name → (scanner, check, uses digits)
+_CUSTOM: dict[str, tuple[re.Pattern[str], Callable[[str], bool], bool]] = {}
+_KIND_NAME = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+
+
+def register_identifiers(spec: dict[str, Any]) -> None:
+    """Add identifier types from config, e.g.
+
+        identifiers:
+          voter_id: {pattern: '[A-Z]{3}[0-9]{7}', checksum: none}
+
+    ``pattern`` is matched against the run of identifier characters (letters upper-cased,
+    spoken digits converted), so spoken and spelled forms are found too. ``checksum``:
+    none | luhn | verhoeff (on the digits). Registered types are also REDACTED everywhere.
+    Process-wide and idempotent; raises ValueError on a bad spec (fails at startup)."""
+    for name, cfg in (spec or {}).items():
+        if not _KIND_NAME.match(str(name)) or name in BUILTIN_KINDS:
+            raise ValueError(f"identifier name {name!r} is invalid or built in")
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("pattern"), str):
+            raise ValueError(f"identifier {name!r} needs a 'pattern'")
+        check = str(cfg.get("checksum", "none"))
+        if check not in _CHECKSUMS:
+            raise ValueError(f"identifier {name!r}: checksum must be one of {sorted(_CHECKSUMS)}")
+        try:
+            scanner = re.compile(f"(?=({cfg['pattern']}))")
+        except re.error as exc:
+            raise ValueError(f"identifier {name!r}: bad pattern: {exc}") from exc
+        _CUSTOM[name] = (scanner, _CHECKSUMS[check], check != "none")
+
+
+def identifier_kinds() -> tuple[str, ...]:
+    return (*BUILTIN_KINDS, *_CUSTOM)
+
+
 def _digit_kind(d: str) -> str | None:
     if len(d) == 12 and checksums.aadhaar_valid(d):
         return "aadhaar"
@@ -129,6 +171,11 @@ def _scan(run: list[_Piece], repaired: bool) -> list[PIIHit]:
         kind = _digit_kind(m.group())
         if kind:
             hits.append(hit(m.start(), m.end(), kind))
+    for kind, (scanner, check, on_digits) in _CUSTOM.items():
+        for m in scanner.finditer(s):
+            g = m.group(1)
+            if g and check("".join(c for c in g if c.isdigit()) if on_digits else g):
+                hits.append(hit(m.start(1), m.start(1) + len(g), kind))
     return hits
 
 
@@ -170,7 +217,8 @@ def redaction_spans(text: str) -> list[tuple[int, int, str]]:
         inside = [h for h in hits if a <= h.start < b]
         s = "".join(p.chars for p in run)
         if inside:
-            spans.append((a, b, REDACTION_LABEL[inside[0].kind]))
+            kind = inside[0].kind
+            spans.append((a, b, REDACTION_LABEL.get(kind, f"[{kind.upper()}]")))
         elif sum(c.isdigit() for c in s) >= REDACT_MIN_DIGITS or _PAN_SHAPE.search(s):
             spans.append((a, b, "[NUMBER]"))
     return spans
