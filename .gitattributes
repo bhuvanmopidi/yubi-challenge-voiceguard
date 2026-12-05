@@ -1,4 +1,19 @@
+# Normalise line endings: the repo is built and run on Linux (Docker), edited on any OS.
 * text=auto eol=lf
-*.png binary
-models/** -text
+# Explicit LF for files that break with CRLF (shebangs, make recipes, Dockerfile, YAML, code).
+*.sh       text eol=lf
+Makefile   text eol=lf
+Dockerfile text eol=lf
+*.py       text eol=lf
+*.yaml     text eol=lf
+*.yml      text eol=lf
+*.md       text eol=lf
+*.toml     text eol=lf
+*.lock     text eol=lf
+*.jsonl    text eol=lf
+*.txt      text eol=lf
+# Binary / vendored model files: never touched.
+*.png         binary
 *.safetensors binary
+*.pkl         binary
+models/**     -text
