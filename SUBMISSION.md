@@ -36,7 +36,7 @@ Trade-offs: fail-closed over availability; frozen labels over tuning; template-g
 Frozen synthetic sets (labels by construction, 600 calls each, seed 2026, unseen in training); 95% CIs bootstrap over templates.
 - **Degraded offline (Tier 0+1, no key):** threat recall 0.47 held-out, 0.54 paraphrase, 0.25 adversarial; precision 1.00. Five-seed mean ± std 0.44±0.14, 0.58±0.01, 0.44±0.08.
 - **With recorded Tier 2:** threat recall 15/15 held-out [0.51, 1.00], 26/26 paraphrase, 24/24 adversarial [0.68, 1.00]; strict precision 1.00, 0.93, 0.89; veiled threats 16/16. Human-escalation precision 0.62 → 1.00 on paraphrases.
-- **Speed:** 319 calls/s offline, 264 with Tier 2 (one core); per-turn decision p99 14 ms; LLM p95 2.80 s. 100k-call stress test: 202 calls/s with store writes, 270 MB peak.
+- **Speed:** 336 calls/s offline, 275 with Tier 2 (one core); per-turn decision p99 14 ms; LLM p95 2.80 s. 100k-call stress test: 202 calls/s with store writes, 270 MB peak.
 - **Cost:** 72% of calls routed to the LLM, $20/day at 100k calls; total API spend $1.57.
 - **Environment:** Intel Raptor Lake (20 threads), 15.6 GB RAM, Windows 11 and Linux containers (amd64; arm64 under QEMU), Python 3.12.15. Clean-clone build plus run: 89 s on 19 Mbit/s.
 

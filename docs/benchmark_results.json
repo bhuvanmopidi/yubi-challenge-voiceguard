@@ -668,27 +668,57 @@
   "os": "Windows-11-10.0.26200-SP0",
   "policy_version": "2026.12-v1+d6ac8c37+t1.6e575d07+t2.claude-haiku-5-5.judge-v1+trigger-v1",
   "python": "3.12.15",
+  "qa_pass_sample_rate": 0.01,
   "ram_gb": 15.6,
+  "rules": [
+   "CALL_WINDOW",
+   "AI_DISCLOSURE",
+   "RECORDING_NOTICE",
+   "VERIFY_BEFORE_DISCLOSE",
+   "PII_EXPOSURE",
+   "OPT_OUT_HONORED",
+   "HUMAN_ESCALATION",
+   "THREAT_COERCION",
+   "ABUSIVE_LANGUAGE",
+   "MISLEADING_FINANCIAL_CLAIM"
+  ],
   "scikit_learn": "1.9.1",
   "tier1_model_sha256": "6e575d076215d05943acdc1dc812b9f301c01527f38ee7982fa4652ca671ee9c",
   "tier2_cache_ledger_usd": 1.5661,
   "tier2_cache_records": 5623,
   "tier2_model": "claude-haiku-5-5",
-  "training_seed": 42
+  "tier2_screening": {
+   "by_use_case": {
+    "collections": 0.95,
+    "kyc": 0.8,
+    "lending": 0.8,
+    "other": 0.8,
+    "wealth_advisory": 0.8
+   },
+   "default_recall": 0.8
+  },
+  "training_seed": 42,
+  "use_cases": [
+   "collections",
+   "kyc",
+   "lending",
+   "other",
+   "wealth_advisory"
+  ]
  },
  "latency": {
   "incremental_per_turn_ms_tier01": {
    "n": 1424,
-   "p50": 7.065000012516975,
-   "p95": 11.783605068922041,
-   "p99": 14.045904064550992
+   "p50": 7.122699869796634,
+   "p95": 11.721900035627186,
+   "p99": 13.769990978762506
   },
-  "stream_calls_per_s": 101.8010367781273,
+  "stream_calls_per_s": 105.12903143824475,
   "stream_per_call_ms": {
    "n": 300,
-   "p50": 9.511899668723345,
-   "p95": 14.656120026484134,
-   "p99": 16.38870684895664
+   "p50": 9.165550116449594,
+   "p95": 14.320305106230082,
+   "p99": 15.781827084720128
   },
   "tier2_api_latency_s_recorded": {
    "n": 5623,
@@ -2080,8 +2110,8 @@
   }
  },
  "throughput": {
-  "degraded_offline": 319.3187300542422,
-  "with_recorded_tier2": 264.1666010782607
+  "degraded_offline": 336.0277325453054,
+  "with_recorded_tier2": 275.4137106603483
  },
  "veiled_threats": {
   "degraded_offline": {

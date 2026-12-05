@@ -177,6 +177,11 @@ def environment(engine: Any) -> dict[str, Any]:
         "tier2_cache_records": len(cache.records) if cache else 0,
         "tier2_cache_ledger_usd": round(cache.spent_usd, 4) if cache else 0,
         "bootstrap_resamples": BOOT,
+        # the policy settings this run measured (docs quote these, not the live YAML)
+        "tier2_screening": engine.pack.tier2_screening.model_dump(),
+        "qa_pass_sample_rate": engine.pack.qa_sampling.pass_sample_rate,
+        "use_cases": sorted(engine.pack.use_cases),
+        "rules": engine.pack.rule_ids,
     }  # fmt: skip
 
 

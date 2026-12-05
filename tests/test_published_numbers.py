@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from voiceguard.pipeline import CHUNK_SIZE
-from voiceguard.policy import load_policy_pack
+from voiceguard.policy.models import ScreeningConfig
 from voiceguard.synth.dataset import SPLITS
 from voiceguard.tier2.config import BUDGET_CAP_USD
 
@@ -110,15 +110,17 @@ def test_degraded_threat_precision_is_what_submission_claims():
     assert all(f2(threat(DEG, sp)["precision"]) == "1.00" for sp in SETS)
 
 
-def test_submission_config_numbers_match_the_code():
-    pack = load_policy_pack()
-    sc = pack.tier2_screening
+def test_submission_config_numbers_match_the_benchmarked_policy():
+    """SUBMISSION describes the policy the committed benchmark measured. A live YAML change
+    (e.g. a new screening recall) must not break this; re-running the benchmark updates it."""
+    env = BENCH["environment"]
+    sc = ScreeningConfig.model_validate(env["tier2_screening"])
     assert f"collections {sc.recall_for('collections') * 100:.0f}% screening recall" in SUB
-    others = {sc.recall_for(u) for u in pack.use_cases if u != "collections"}
+    others = {sc.recall_for(u) for u in env["use_cases"] if u != "collections"}
     assert len(others) == 1 and f"others {others.pop() * 100:.0f}%" in SUB
     assert f"${BUDGET_CAP_USD:.0f} budget cap" in SUB
     assert f"Batch scoring per {CHUNK_SIZE} calls" in SUB
-    assert f"{pack.qa_sampling.pass_sample_rate * 100:.0f}% PASS spot-check" in SUB
+    assert f"{env['qa_pass_sample_rate'] * 100:.0f}% PASS spot-check" in SUB
     assert f"{SPLITS['test_heldout'].default_n} calls each" in SUB
     n_bugs = len(re.findall(r"^### #\d+", (ROOT / "AI_AUDIT_LOG.md").read_text("utf-8"), re.M))
     assert f"{n_bugs} documented mistakes" in SUB

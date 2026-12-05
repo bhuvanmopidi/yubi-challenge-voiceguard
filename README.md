@@ -80,7 +80,7 @@ call IDs. Any unseen or edited call misses the cache (proved by
 at 80%) sends **72% of calls** to the LLM. That's **about $0.20 per 1,000 calls ≈ $20/day at
 100k calls/day**. Recording all judgements in this repo cost $1.57 in total.
 
-**Speed:** 319 calls/s offline and 264 with recorded Tier 2, per core (benchmark run;
+**Speed:** 336 calls/s offline and 275 with recorded Tier 2, per core (benchmark run;
 laptop timings vary up to 2× between runs); real-time per-turn decision p50 7 ms / p99 14 ms;
 recorded Claude API latency p50 1.63 s / p95 2.80 s. 100k-call stress test: 202 calls/s with store writes,
 270 MB peak (docs/ARCHITECTURE.md).
