@@ -59,6 +59,11 @@ class Rule(BaseModel):
     regulation: str
     source: str = Field(min_length=3, description="Citable regulation or 'Internal policy'.")
     rationale: str
+    # Every rule must be exercised by the synthetic training data (a test guard: no rule ships
+    # without evaluation data). A rule added live may opt out ONLY with a written reason.
+    synthetic_data_exempt: str | None = Field(
+        default=None, min_length=10, description="Why this rule has no synthetic scenario yet."
+    )
 
 
 class ScreeningConfig(BaseModel):

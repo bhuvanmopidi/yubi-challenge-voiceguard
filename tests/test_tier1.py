@@ -216,13 +216,19 @@ def test_risk_based_screening_thresholds_per_use_case():
     from voiceguard.tier1.classifier import load_classifier
 
     pack = load_policy_pack()
-    assert pack.tier2_screening.recall_for("collections") == 0.95
-    assert pack.tier2_screening.recall_for("kyc") == 0.80
+    sc = pack.tier2_screening
+    # values come from the loaded YAML: changing them must not break this test, only behaviour may
+    for uc in pack.use_cases:
+        assert sc.recall_for(uc) == sc.by_use_case.get(uc, sc.default_recall)
+    assert sc.max_recall() == max([sc.default_recall, *sc.by_use_case.values()])
     h = load_classifier(DEFAULT_MODEL_DIR).heads["THREAT_COERCION"]
-    t80, t95 = h.screen_threshold(0.80), h.screen_threshold(0.95)
-    assert t95 <= t80  # higher recall target → lower threshold → more calls screened
-    p = (t80 + t95) / 2
+    t_lo, t_hi = h.screen_threshold(0.80), h.screen_threshold(0.95)  # model property, not policy
+    assert t_hi <= t_lo  # higher recall target → lower threshold → more calls screened
+    p = (t_lo + t_hi) / 2
     assert h.band(p, 0.95) == "screen" and h.band(p, 0.80) == "clean"
+    recalls = sorted({sc.recall_for(uc) for uc in pack.use_cases})
+    thresholds = [h.screen_threshold(r) for r in recalls]
+    assert thresholds == sorted(thresholds, reverse=True)  # policy order → threshold order
     eng = Engine()
     assert all(m.screening is pack.tier2_screening or m.screening == pack.tier2_screening
                for m in eng.monitors)  # fmt: skip

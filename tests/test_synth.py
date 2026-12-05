@@ -25,10 +25,9 @@ ALL_PAIRS = [p for pairs in SMALL.values() for p in pairs]
 
 # ------------------------------------------------------------------ policy pack
 def test_policy_pack_loads_and_is_versioned():
-    assert PACK.version == "2026.12-v1"
-    assert len(PACK.content_sha256) == 64
-    assert PACK.effective_version.startswith("2026.12-v1+")
-    assert len(PACK.rules) == 10
+    assert PACK.version and len(PACK.content_sha256) == 64
+    assert PACK.effective_version.startswith(f"{PACK.version}+")
+    assert len(PACK.rules) == len(set(PACK.rule_ids)) >= len(RuleKind)  # unique, any count
     assert {r.kind for r in PACK.rules} == set(RuleKind)
 
 
@@ -47,7 +46,21 @@ def test_every_label_is_a_real_rule_and_every_rule_is_exercised():
     seen = {r for _, lab in ALL_PAIRS for r in lab["violations"]}
     assert seen <= set(PACK.rule_ids)
     train_seen = {r for _, lab in SMALL["train"] for r in lab["violations"]}
-    assert train_seen == set(PACK.rule_ids), set(PACK.rule_ids) - train_seen
+    # A rule may opt out only with a written reason in YAML (synthetic_data_exempt).
+    required = {r.id for r in PACK.rules if not r.synthetic_data_exempt}
+    assert required <= train_seen, required - train_seen
+    assert train_seen <= set(PACK.rule_ids)
+
+
+def test_synthetic_data_exemption_needs_a_reason():
+    from pydantic import ValidationError
+
+    from voiceguard.policy.models import Rule
+
+    base = PACK.rules[0].model_dump()
+    assert Rule.model_validate({**base, "synthetic_data_exempt": "added live; scenario TODO"})
+    with pytest.raises(ValidationError):
+        Rule.model_validate({**base, "synthetic_data_exempt": "x"})
 
 
 # ------------------------------------------------------------- leakage guards

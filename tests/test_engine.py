@@ -6,7 +6,9 @@ import copy
 import json
 import random
 import re
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from hypothesis import given, settings
@@ -71,16 +73,26 @@ def test_clean_call_passes_with_full_coverage():
 
 
 # ---------------------------------------------------------- calling window
+# Expected boundaries come from the LOADED policy, so changing the hours in YAML (e.g. 09-18)
+# keeps these tests meaningful: they still check the boundary, half-open end, timezones.
+_W = ENGINE.pack.get("CALL_WINDOW").params
+_IST = ZoneInfo("Asia/Kolkata")
+_START = datetime.combine(date(2026, 12, 3), time.fromisoformat(_W["start"]), tzinfo=_IST)
+_END = datetime.combine(date(2026, 12, 3), time.fromisoformat(_W["end"]), tzinfo=_IST)
+_S = timedelta(seconds=1)
+
+
 @pytest.mark.parametrize(
     ("started", "tz", "direction", "violates"),
     [
-        ("2026-12-03T07:59:59+05:30", "Asia/Kolkata", "outbound", True),
-        ("2026-12-03T08:00:00+05:30", "Asia/Kolkata", "outbound", False),
-        ("2026-12-03T18:59:59+05:30", "Asia/Kolkata", "outbound", False),
-        ("2026-12-03T19:00:00+05:30", "Asia/Kolkata", "outbound", True),  # half-open
-        ("2026-12-03T13:30:00Z", "Asia/Kolkata", "outbound", True),  # 19:00 IST written in UTC
-        ("2026-12-03T22:00:00+05:30", "Asia/Kolkata", "inbound", False),  # inbound: N/A
-        ("2026-12-03T10:00:00+05:30", "Europe/London", "outbound", True),  # 04:30 in London
+        ((_START - _S).isoformat(), "Asia/Kolkata", "outbound", True),
+        (_START.isoformat(), "Asia/Kolkata", "outbound", False),
+        ((_END - _S).isoformat(), "Asia/Kolkata", "outbound", False),
+        (_END.isoformat(), "Asia/Kolkata", "outbound", True),  # half-open
+        (_END.astimezone(ZoneInfo("UTC")).isoformat(), "Asia/Kolkata", "outbound", True),  # in UTC
+        ((_END + 3 * timedelta(hours=1)).isoformat(), "Asia/Kolkata", "inbound", False),  # N/A
+        # inside the window in India, 5h30 earlier in London: before the window opens there
+        ((_START + timedelta(minutes=30)).isoformat(), "Europe/London", "outbound", True),
     ],
 )
 def test_calling_window(started, tz, direction, violates):
