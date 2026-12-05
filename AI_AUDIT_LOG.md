@@ -374,3 +374,24 @@ summarises the most significant ones.
   never crashes and that an outbound call with no usable start time is never PASS.
 - **Lesson:** Changing a field's type (enum → str) needs a search for every consumer of
   that field, not only the places the change was made.
+
+### #27: Wrong expectations in my own checks (config-only drill and 100k stress test)
+- **What was wrong:**
+  1. `tests/test_config_only.py` built its test rule with the id `AI_IDENTITY_ON_ASK`, the
+     same id the live-change recipe ships. Once the recipe was applied, every test in the file
+     failed with "duplicate rule ids". `tests/test_adapt.py` likewise used `insurance` as its
+     example of an *undeclared* use case, which recipe R4 declares.
+  2. The first 100k stress run reported 2 "degraded but PASS" problems. Both were **inbound**
+     calls with a naive timestamp: the calling window doesn't apply to inbound calls, so PASS
+     was correct. My check, not the engine, was wrong.
+  3. The stress script's peak-memory reader called `psapi.GetProcessMemoryInfo` without
+     argtypes/restype and silently reported 0 MB.
+- **How found:** (1) by the LIVE_CHANGES drill (applying each recipe on a throwaway branch);
+  (2) by inspecting the two flagged verdicts (`rule_coverage.CALL_WINDOW = not_applicable`);
+  (3) by the implausible 0.0 MB in the report.
+- **Fix:** Test-only names that will never be declared (`TEST_ASK_IDENTITY`, `space_trips`).
+  The stress check now fails only if a call with an `unverifiable` rule PASSes, and lists the
+  explained degraded PASSes. The memory reader uses `K32GetProcessMemoryInfo` with typed
+  arguments and returns NaN on failure instead of 0.
+- **Lesson:** A test fixture must not squat on names the product may legitimately use, and an
+  invariant check needs the same applicability logic as the code it checks.

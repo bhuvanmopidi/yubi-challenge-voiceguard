@@ -373,3 +373,23 @@ rejected, and the consequences. New entries go at the bottom.
   committed P6 code measured the same (294 / 247 / 92) on the same laptop the same day,
   so this is machine variance, not P7. Trigger confirmation reads from the cache and only
   runs on calls that already have an escalation finding.
+
+## ADR-042: Hardening round: per-rule degradation, config-only rules, stress test
+
+- **Per-rule degradation instead of rejection** (`adapt.py`): a missing or invalid metadata fact
+  makes only the rules that need it `unverifiable`, and the call can't PASS. Rejecting the whole
+  call threw away evidence: a threat in a call with a naive timestamp became `UNVERIFIED`
+  instead of `FAIL`. Values are never guessed: no default timezone for a naive timestamp, and
+  an unknown speaker label still rejects.
+- **Aliases are by name only**, mapped before strict validation, so the strict schema still
+  guards everything the rules read.
+- **Use case is an open slug declared in the pack** instead of a Python enum, so a new use case
+  is config-only. An undeclared one screens at the most cautious Tier 2 recall.
+- **Config-only rules:** word-list fallback for names with no Tier 1 head (a known head with a
+  broken model still fails closed); statements as obligation satisfiers; YAML identifier
+  types; every monitor validates its params at startup. Verified by applying five recipes
+  on a throwaway branch with YAML edits only (notes kept with the defence prep).
+- **Training expansion not adopted** (TIER1.md §8): 3× data from the same families lowered
+  calibration AP (0.635 → 0.613). The limit is template diversity, not volume.
+- **100k stress test** (ARCHITECTURE.md): 202 calls/s, 270 MB peak, 100,000 verdicts for 100,000
+  lines, no crash, idempotent re-run from the store.

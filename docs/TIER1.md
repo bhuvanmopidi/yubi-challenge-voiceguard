@@ -210,3 +210,24 @@ honest expectation.
 Screening thresholds (seed 42, out-of-family calibration): THREAT t_screen 0.0010 (keeps
 97.4% of positives) · ABUSE 0.0003 (97.6%) · MIS-SELLING 0.0193 (96.4%). Projected LLM
 routing: 96.5% of calls (docs/DECISIONS.md ADR-028).
+
+## 8. Hardening: time-boxed training expansion (not adopted)
+
+**Question:** does training on 3× more calls from the same training families help?
+`scripts/train_expansion.py`, shipped seed 42. No new templates were written: anything
+written after looking at evaluation errors would be tuning on the test set.
+
+**Decision rule, fixed before running:** adopt only if out-of-family **calibration** AP for
+THREAT_COERCION improves by ≥ 0.01. Evaluation numbers are reported, never used to decide.
+
+| Training calls | Train time | Calibration AP threat / abuse / mis-selling | Threat tp-fp-fn held-out · paraphrase · adversarial (Tier 0+1) |
+|---|---|---|---|
+| 3,000 (shipped; reproduced the pinned sha256 exactly) | 34 s | **0.635** / 0.701 / 0.708 | 7-0-8 · 14-0-12 · 6-0-18 |
+| 9,000 | 76 s | **0.613** / 0.687 / 0.721 | 7-0-8 · 14-0-12 · 6-1-18 |
+
+**Result: not adopted** (−0.022 calibration AP; evaluation recall unchanged). More samples from
+the same three template families add no new *phrasings*, so they can't teach unseen wording.
+The offline recall gap is a **diversity** problem: more independent template families, real
+(consented, redacted) transcripts, or Hinglish data (ROADMAP). Tier 2 already closes the gap
+when available. Keeping the shipped model also keeps the pin, the recorded Tier 2 routing and
+every published number unchanged.
