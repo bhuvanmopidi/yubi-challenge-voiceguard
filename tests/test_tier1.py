@@ -129,7 +129,10 @@ def test_missing_artifact_fails_closed(tmp_path):
 def test_policy_version_includes_model_hash(small_model):
     m = json.loads((small_model / "manifest.json").read_text("utf-8"))
     v = Engine(tier1_dir=small_model).policy_version
-    assert f"+t1.{m['sha256'][:8]}" in v and v.endswith("+t2.claude-haiku-5-5.judge-v1")
+    assert f"+t1.{m['sha256'][:8]}" in v
+    assert v.endswith("+t2.claude-haiku-5-5.judge-v1+trigger-v1")
+    ablation = Engine(tier1_dir=small_model, trigger_to_judge=False).policy_version
+    assert ablation.endswith("+t2.claude-haiku-5-5.judge-v1")  # pre-P7 behaviour, pre-P7 tag
     assert Engine(tier1_dir=None).policy_version.endswith("+lexical")
 
 

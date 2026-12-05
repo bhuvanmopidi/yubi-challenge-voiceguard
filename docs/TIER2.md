@@ -28,7 +28,7 @@ metric is *threat* recall and the compliance team needs the right rule attributi
 | API | `client.messages.parse(..., output_format=JudgeOutput)` (structured output) | `tier2/judge.py` |
 | Timeout / retries | 30 s / 2 (SDK retries 408/409/429/5xx with backoff) | `tier2/config.py` |
 | max_tokens | 4000 (adaptive thinking + a short JSON answer) | |
-| Prompt version | `judge-v1`, part of every cache key and of `policy_version` | |
+| Prompt version | `judge-v1` (+ `trigger-v1` for trigger confirmation), part of every cache key and of `policy_version` | |
 
 Output schema (Pydantic, `JudgeOutput`): one `RuleDecision` per asked rule, with fields
 `rule_id`, `violated`, `turn_index`, `quote`, `severity`, `reason`.
@@ -233,3 +233,14 @@ pattern `call … manager` fires on the benign "I am forwarding your call to the
 (9 false alarms on familiar wording). With Tier 2 available, lexicon hits should be routed
 to the judge like review-band items (docs/ROADMAP.md). Not changed in this phase: the lexicon
 is frozen.
+
+## 13. Trigger confirmation (P7, ADR-041)
+
+A second, narrower LLM task: for response-obligation rules that opt in
+(`llm_confirm_trigger: true`, currently HUMAN_ESCALATION), the judge is asked only whether the
+**customer** really made the request at the flagged turn. It has its own system prompt
+(`TRIGGER_SYSTEM_PROMPT`), prompt version (`trigger-v1`), output schema (`TriggerOutput`)
+and cache namespace (`trigger_cache_key`), and shares the cache file, budget reservation,
+redaction, injection defence and fail-closed policy. The quote must be a verbatim span of the
+customer turn. HUMAN_ESCALATION precision: paraphrase 0.62 → 1.00, adversarial 0.78 → 1.00,
+recall unchanged.

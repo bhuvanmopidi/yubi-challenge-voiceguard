@@ -44,6 +44,7 @@ from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
 from voiceguard.tier1.scorer import Tier1Scorer
 from voiceguard.tier2 import Tier2Error, Tier2Judge
 from voiceguard.tier2.config import JUDGED_RULES, mode_from_env
+from voiceguard.tier2.prompt import TRIGGER_PROMPT_VERSION
 
 CHECKED, NOT_APPLICABLE, ERROR = "checked", "not_applicable", "error"
 QA_SAMPLE_RULE = "SYS.QA_PASS_SAMPLE"
@@ -74,10 +75,12 @@ class Engine:
         tier2: Tier2Judge | None | object = _FROM_ENV,
         qa_sample_rate: float | None = None,
         lexicon_to_judge: bool = True,
+        trigger_to_judge: bool = True,
     ):
         self.pack = pack or load_policy_pack()
         self.lexicon = Lexicon(self.pack.lexicon_data)
         self.lexicon_to_judge = lexicon_to_judge  # ADR-037; False = pre-P6 behaviour (ablation)
+        self.trigger_to_judge = trigger_to_judge  # ADR-041; False = pre-P7 behaviour (ablation)
         # PASS sampling audit rate: policy pack default unless overridden (0 disables).
         self.qa_sample_rate = (
             self.pack.qa_sampling.pass_sample_rate if qa_sample_rate is None else qa_sample_rate
@@ -98,6 +101,8 @@ class Engine:
         tags = ["lexical" if self.t1 is None else f"t1.{self.t1.sha256[:8]}"]
         if self.t2 is not None:
             tags.append(self.t2.version_tag)
+            if self.trigger_to_judge:  # trigger prompt changes verdicts too (AI_AUDIT_LOG #25)
+                tags.append(TRIGGER_PROMPT_VERSION)
         self.policy_version = "+".join([self.pack.effective_version, *tags])
         self.monitors: list[Monitor] = [
             MONITORS[r.kind](r, self.lexicon, self.t1) for r in self.pack.rules
@@ -184,6 +189,8 @@ class Engine:
         adjudications: list[Adjudication] = []
         if self.t2 is not None:
             findings = self._tier2(call, findings, coverage, reasons, adjudications)
+            if self.trigger_to_judge:
+                findings = self._tier2_triggers(call, findings, coverage, reasons, adjudications)
         else:  # no LLM: screen-band findings are not for humans → behave exactly like Tier 0+1
             findings = [f for f in findings if f.band != "screen"]
         status = aggregate_status(findings, coverage)
@@ -207,6 +214,52 @@ class Engine:
             rule_coverage=coverage,
             adjudications=adjudications,
         )
+
+    def _tier2_triggers(
+        self,
+        call: Call,
+        findings: list[Finding],
+        coverage: dict[str, str],
+        reasons: list[str],
+        adjudications: list[Adjudication],
+    ) -> list[Finding]:
+        """Response-obligation violations whose rule opted in (``llm_confirm_trigger``): the LLM
+        confirms the customer really made the request (ADR-041). Cleared → the violation is
+        dropped; confirmed / abstained / rejected quote → it stands, exactly as offline;
+        error → rule error (fail-closed)."""
+        assert self.t2 is not None
+        by_rule: dict[str, set[int]] = {}
+        for f in findings:
+            if f.band == "trigger":
+                for e in f.evidence:
+                    if e.note == "request" and e.turn_id is not None:
+                        by_rule.setdefault(f.rule_id, set()).add(e.turn_id)
+        out = list(findings)
+        for rule_id, turns in sorted(by_rule.items()):
+            trigger = self.pack.get(rule_id).params["trigger"]
+            try:
+                decisions = self.t2.confirm_trigger(call, rule_id, trigger, sorted(turns))
+            except Tier2Error as exc:
+                coverage[rule_id] = ERROR
+                reasons.append(f"{rule_id}: tier2 trigger check {exc}")
+                err = Adjudication(rule_id=rule_id, outcome="error", reason=str(exc),
+                                   source=VerdictSource.SYSTEM, model=self.t2.model_id)  # fmt: skip
+                adjudications.append(err)
+                continue
+            for d in decisions:
+                adjudications.append(Adjudication(
+                    rule_id=rule_id, outcome=d.outcome, source=d.source,
+                    model=None if d.source == VerdictSource.LLM_MOCK else self.t2.model_id,
+                    turn_id=d.turn_id, quote=redact(d.quote) if d.quote else None,
+                    reason=f"trigger '{trigger}': {d.reason}" if d.reason else None,
+                    cache_key=d.cache_key,
+                ))  # fmt: skip
+                if d.outcome == "cleared":  # the customer didn't actually ask → no obligation
+                    out = [f for f in out if not (
+                        f.rule_id == rule_id and f.band == "trigger"
+                        and any(e.note == "request" and e.turn_id == d.turn_id for e in f.evidence)
+                    )]  # fmt: skip
+        return out
 
     def _tier2(
         self,

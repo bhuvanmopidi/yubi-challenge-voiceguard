@@ -192,6 +192,9 @@ class ResponseObligationMonitor(Monitor):
     def check(self, call: Call) -> MonitorResult:
         n = int(self.p["within_agent_turns"])
         trigger = self.lex.triggers[self.p["trigger"]]
+        # band="trigger": with Tier 2 available, the LLM confirms the customer really made the
+        # request before the violation stands (ADR-041). Offline: unchanged.
+        trigger_band = "trigger" if self.p.get("llm_confirm_trigger") else None
         sat_turns = sorted({e.turn_id for e in call.events if self._satisfies(e)})
         findings: list[Finding] = []
         open_at: int | None = None
@@ -218,6 +221,7 @@ class ResponseObligationMonitor(Monitor):
                             f"'{self.p['trigger']}' at turn {open_at} not honoured within "
                             f"{n} agent turn(s).",
                             ev,
+                            band=trigger_band,
                         )
                     )
                     open_at = None
@@ -230,6 +234,7 @@ class ResponseObligationMonitor(Monitor):
                     [_turn_ev(call, open_at, "request")],
                     uncertain=True,
                     confidence=0.5,
+                    band=trigger_band,
                 )
             )
         return MonitorResult(findings)

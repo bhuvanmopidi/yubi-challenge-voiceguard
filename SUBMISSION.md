@@ -31,8 +31,8 @@ Audit every call (about 100k/day) of AI lending, collections, KYC and wealth age
 ## 6. Empirical Benchmarks & Performance Metrics
 Frozen evaluation sets, seed 2026; 95% CIs bootstrap over templates.
 - **Degraded offline (Tier 0+1, no key, unseen data):** threat recall 0.47 held-out, 0.54 paraphrase, 0.25 adversarial; precision 1.00. Five-seed mean ± std 0.44±0.14, 0.58±0.01, 0.44±0.08.
-- **With recorded Tier 2:** threat recall 15/15 held-out [0.51, 1.00, four templates], 26/26 paraphrase, 24/24 adversarial [0.68, 1.00]; strict precision 1.00, 0.93, 0.89 (1.00 counting post-opt-out harassment); veiled threats 16/16.
-- **Throughput and latency:** about 450 calls/s per core; per-turn real-time decision p99 6.4 ms; LLM p95 2.8 s.
+- **With recorded Tier 2:** threat recall 15/15 held-out [0.51, 1.00, four templates], 26/26 paraphrase, 24/24 adversarial [0.68, 1.00]; strict precision 1.00, 0.93, 0.89 (1.00 counting post-opt-out harassment); veiled threats 16/16. Human-escalation precision 0.62 → 1.00 on paraphrases (the LLM confirms the request; ADR-041).
+- **Throughput and latency:** about 250–450 calls/s per core (laptop, varies by run); per-turn real-time decision p99 6–14 ms; LLM p95 2.8 s.
 - **Cost:** about 70% of calls routed to the LLM, about $20/day at 100k calls; total API spend $1.49.
 - **Build:** clean-clone Docker build plus run in under 90 s. Windows 11 and Linux containers, Python 3.12.15.
 

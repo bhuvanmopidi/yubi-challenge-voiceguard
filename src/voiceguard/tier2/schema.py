@@ -20,3 +20,16 @@ class RuleDecision(BaseModel):
 
 class JudgeOutput(BaseModel):
     decisions: list[RuleDecision]
+
+
+class TriggerDecision(BaseModel):
+    """Did the CUSTOMER really make the request at this turn? (trigger confirmation, P7)"""
+
+    turn_index: int
+    requested: bool
+    quote: str
+    reason: str
+
+
+class TriggerOutput(BaseModel):
+    decisions: list[TriggerDecision]

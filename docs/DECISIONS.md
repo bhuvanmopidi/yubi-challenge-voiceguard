@@ -340,3 +340,36 @@ rejected, and the consequences. New entries go at the bottom.
   SUBMISSION.md, writing A's SHA into "Target Commit Hash". B is what gets submitted and
   checked out by the graders. It's identical to A except for that line, which the word-count
   and template tests still validate.
+
+## ADR-041: The LLM confirms human-escalation triggers (the #21 pattern applied to triggers)
+
+- **Motivated by the study-pack finding (pre-defense review):** HUMAN_ESCALATION precision was
+  0.62 on LLM paraphrases. All 28 false positives came from one template, "Is this a real
+  human I'm speaking to?": a *question* about the agent that the trigger detector (lexicon OR
+  Tier 1 confirm band) read as a *request* for a human. Triggers never reached the LLM, so
+  nothing could correct them.
+- **Change:** rules with `llm_confirm_trigger: true` (HUMAN_ESCALATION) tag their obligation
+  findings `band="trigger"`. With Tier 2 available, a separate **trigger-confirmation task**
+  asks only "did the CUSTOMER really ask for a human at this turn?" (structured output, verbatim
+  quote that must come from that **customer** turn). Cleared → the violation is dropped;
+  confirmed / abstained / rejected quote → it stands, exactly as offline; error → rule
+  `error` (never PASS). Whether the agent complied is still decided deterministically from
+  platform events.
+- **Why a separate prompt:** adding HUMAN_ESCALATION to the existing judge prompt would change
+  the system prompt, and so every cache key: all 5,225 recorded judgements would be invalidated and
+  re-recording would exceed the $2 cap. The trigger task has its own system prompt, prompt version
+  (`trigger-v1`) and cache namespace; existing judgements are untouched (tested).
+- **Measured (seed 2026 ×1, with recorded Tier 2):** HUMAN_ESCALATION precision paraphrase
+  0.616 → **1.000** (28 → 0 false positives), adversarial 0.780 → **1.000** (11 → 0); familiar and
+  held-out unchanged at 1.000; **recall unchanged on all four sets**. Offline (Tier 0+1) is
+  identical to before. The LLM confirmed 150 real requests and cleared 43 false ones. 393
+  recordings, $0.074 (ledger $1.566). Ablation: `Engine(trigger_to_judge=False)`.
+- **Remaining limit:** the 4 held-out misses are Hinglish requests the trigger never detects,
+  so they never reach the LLM. That's a recall problem for the multilingual roadmap item.
+- **Versioning:** `trigger-v1` is part of `policy_version` when trigger confirmation is on
+  (`…+judge-v1+trigger-v1`), so a prompt edit can never replay stale stored verdicts
+  (AI_AUDIT_LOG #25).
+- **Throughput:** the regenerated report shows about 250 calls/s per core vs about 450 in P6. The
+  committed P6 code measured the same (294 / 247 / 92) on the same laptop the same day,
+  so this is machine variance, not P7. Trigger confirmation reads from the cache and only
+  runs on calls that already have an escalation finding.

@@ -6,9 +6,10 @@ The judge (judge.py) only knows this interface:
         model_id: str                      # goes into every cache key and policy_version
         price_in_per_mtok: float           # USD per 1M input tokens (budget ledger)
         price_out_per_mtok: float          # USD per 1M output tokens
-        def complete(self, system: str, user: str) -> BackendReply: ...
+        def complete(self, system: str, user: str, schema=JudgeOutput) -> BackendReply: ...
 
-``complete`` must return a ``BackendReply`` whose ``output`` is a validated ``JudgeOutput``
+``complete`` must return a ``BackendReply`` whose ``output`` is a validated instance of
+``schema`` (``JudgeOutput`` for rule judgements, ``TriggerOutput`` for trigger confirmation)
 (or ``None`` if the model didn't produce one), and must raise ``BackendTimeout`` /
 ``BackendError`` for transport failures. Everything else (prompt, injection defence, quote
 verification, cache, budget, fail-closed policy) is provider-independent and stays in the
@@ -21,6 +22,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+
+from pydantic import BaseModel
 
 from voiceguard.tier2 import config as cfg
 from voiceguard.tier2.schema import JudgeOutput
@@ -40,7 +43,7 @@ class BackendConfigError(RuntimeError):
 
 @dataclass(frozen=True)
 class BackendReply:
-    output: JudgeOutput | None  # None → unusable (refusal, truncation, invalid JSON)
+    output: BaseModel | None  # None → unusable (refusal, truncation, invalid JSON)
     stop_reason: str  # "end_turn" means a complete answer; anything else is untrusted
     input_tokens: int
     output_tokens: int
@@ -51,7 +54,9 @@ class JudgeBackend(Protocol):
     price_in_per_mtok: float
     price_out_per_mtok: float
 
-    def complete(self, system: str, user: str) -> BackendReply: ...
+    def complete(
+        self, system: str, user: str, schema: type[BaseModel] = JudgeOutput
+    ) -> BackendReply: ...
 
 
 class AnthropicBackend:
@@ -85,7 +90,9 @@ class AnthropicBackend:
             self._client = anthropic.Anthropic(timeout=cfg.TIMEOUT_S, max_retries=cfg.MAX_RETRIES)
         return self._client
 
-    def complete(self, system: str, user: str) -> BackendReply:
+    def complete(
+        self, system: str, user: str, schema: type[BaseModel] = JudgeOutput
+    ) -> BackendReply:
         import anthropic
 
         try:
@@ -94,7 +101,7 @@ class AnthropicBackend:
                 max_tokens=cfg.MAX_TOKENS,
                 system=system,
                 messages=[{"role": "user", "content": user}],
-                output_format=JudgeOutput,
+                output_format=schema,
             )
         except anthropic.APITimeoutError as exc:
             raise BackendTimeout("timeout") from exc

@@ -24,7 +24,12 @@ from voiceguard.schemas import Call, VerdictSource
 from voiceguard.synth import write_dataset
 from voiceguard.tier2 import BudgetExceeded, Tier2Error, Tier2Judge
 from voiceguard.tier2 import config as cfg
-from voiceguard.tier2.prompt import build_user_message, cache_key
+from voiceguard.tier2.prompt import (
+    build_trigger_message,
+    build_user_message,
+    cache_key,
+    trigger_cache_key,
+)
 
 ROOT = cfg.ROOT
 DATASETS = (  # (seed, scale, splits) — what the demo and the P4 report evaluate
@@ -35,13 +40,26 @@ DATASETS = (  # (seed, scale, splits) — what the demo and the P4 report evalua
 
 @dataclass
 class Target:
+    """One thing to record: a rule judgement (``rules``) or, if ``trigger`` is set, a trigger
+    confirmation ``(rule_id, trigger_name, customer turn ids)`` (ADR-041)."""
+
     call: Call
     rules: list[str]
     origin: str
+    trigger: tuple[str, str, list[int]] | None = None
 
     @property
     def key(self) -> str:
+        if self.trigger is not None:
+            _, name, turns = self.trigger
+            return trigger_cache_key(build_trigger_message(self.call, name, turns))
         return cache_key(build_user_message(self.call, self.rules))
+
+    def run(self, judge: Tier2Judge) -> None:
+        if self.trigger is not None:
+            judge.confirm_trigger(self.call, *self.trigger)
+        else:
+            judge.judge(self.call, self.rules)
 
 
 def _review_band_targets(path: Path, engine: Engine, origin: str) -> list[Target]:
@@ -51,9 +69,16 @@ def _review_band_targets(path: Path, engine: Engine, origin: str) -> list[Target
     out = []
     for call in calls:
         v = engine.audit(call, "record")
-        rules = sorted({a.rule_id for a in v.adjudications if a.source == VerdictSource.LLM_MOCK})
+        mock = [a for a in v.adjudications if a.source == VerdictSource.LLM_MOCK]
+        rules = sorted({a.rule_id for a in mock if a.rule_id in cfg.JUDGED_RULES})
         if rules:
             out.append(Target(call, rules, origin))
+        for rule_id in sorted({a.rule_id for a in mock if a.rule_id not in cfg.JUDGED_RULES}):
+            turns = sorted(
+                {a.turn_id for a in mock if a.rule_id == rule_id and a.turn_id is not None}
+            )
+            trigger = engine.pack.get(rule_id).params["trigger"]
+            out.append(Target(call, [], origin + ":trigger", (rule_id, trigger, turns)))
     engine.clear_prefetch()
     return out
 
@@ -104,7 +129,7 @@ def record(
         if stop.is_set():
             return
         try:
-            judge.judge(t.call, t.rules)
+            t.run(judge)
         except BudgetExceeded as exc:
             stop.set()
             errors.append(f"{t.call.call_id}: {exc}")

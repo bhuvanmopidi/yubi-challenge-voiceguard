@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from voiceguard.schemas import Call, Speaker, VerdictSource
 from voiceguard.tier2 import config as cfg
@@ -39,8 +39,17 @@ from voiceguard.tier2.backends import (
     BackendTimeout,
     JudgeBackend,
 )
-from voiceguard.tier2.prompt import SYSTEM_PROMPT, build_user_message, cache_key, transcript_payload
-from voiceguard.tier2.schema import JudgeOutput, RuleDecision, RuleId
+from voiceguard.tier2.prompt import (
+    SYSTEM_PROMPT,
+    TRIGGER_PROMPT_VERSION,
+    TRIGGER_SYSTEM_PROMPT,
+    build_trigger_message,
+    build_user_message,
+    cache_key,
+    transcript_payload,
+    trigger_cache_key,
+)
+from voiceguard.tier2.schema import JudgeOutput, RuleDecision, RuleId, TriggerOutput
 
 __all__ = ["JudgeOutput", "RuleDecision", "RuleId"]  # re-exported for callers and tests
 
@@ -175,13 +184,64 @@ class Tier2Judge:
         elif self.mode == "live" and (
             self.max_live_calls is None or self.live_calls < self.max_live_calls
         ):
-            output = self._call_api(rule_ids, user, key)
+            output = self._call_api(user, key, rules=rule_ids)  # type: ignore[assignment]
             source = VerdictSource.LLM_LIVE
         else:
             return [
                 Decision(r, "abstained", VerdictSource.LLM_MOCK, cache_key=key) for r in rule_ids
             ]
         return self._validate(call, rule_ids, output, source, key)
+
+    def confirm_trigger(
+        self, call: Call, rule_id: str, trigger: str, turn_ids: list[int]
+    ) -> list[Decision]:
+        """Did the CUSTOMER really make ``trigger`` at each of ``turn_ids``? (ADR-041)
+
+        Separate task: own system prompt, own prompt version, own cache keys, so existing
+        rule judgements are untouched. Same cache, budget reservation, quote verification
+        (against the CUSTOMER turn) and fail-closed policy. Outcomes per turn: confirmed (a
+        real request, verified quote) / cleared (not a request) / abstained (mock) /
+        rejected_quote. Raises ``Tier2Error`` on any failure."""
+        turn_ids = sorted(set(turn_ids))
+        user = build_trigger_message(call, trigger, turn_ids)
+        key = trigger_cache_key(user, self.model_id)
+        rec = self.cache.get(key)
+        if rec is not None:
+            if rec["output"] is None:
+                raise Tier2Error("cached trigger response was unusable")
+            try:
+                output = TriggerOutput.model_validate(rec["output"])
+            except ValidationError as exc:
+                raise Tier2Error("invalid trigger output") from exc
+            source = VerdictSource.LLM_CACHE
+        elif self.mode == "live" and (
+            self.max_live_calls is None or self.live_calls < self.max_live_calls
+        ):
+            output = self._call_api(  # type: ignore[assignment]
+                user, key, [f"trigger:{trigger}"], TRIGGER_SYSTEM_PROMPT, TriggerOutput,
+                TRIGGER_PROMPT_VERSION,
+            )  # fmt: skip
+            source = VerdictSource.LLM_LIVE
+        else:
+            return [Decision(rule_id, "abstained", VerdictSource.LLM_MOCK, t, cache_key=key)
+                    for t in turn_ids]  # fmt: skip
+        by_turn = {d.turn_index: d for d in output.decisions}
+        missing = [t for t in turn_ids if t not in by_turn]
+        if missing:
+            raise Tier2Error(f"trigger check returned no decision for turns {missing}")
+        texts = {t["turn_index"]: t for t in transcript_payload(call)}
+        out = []
+        for t in turn_ids:
+            d = by_turn[t]
+            if not d.requested:
+                out.append(Decision(rule_id, "cleared", source, t, reason=d.reason, cache_key=key))
+                continue
+            turn = texts.get(t)
+            ok = (turn is not None and turn["speaker"] == Speaker.CUSTOMER.value
+                  and quote_is_verbatim(d.quote, str(turn["text"])))  # fmt: skip
+            out.append(Decision(rule_id, "confirmed" if ok else "rejected_quote", source, t,
+                                d.quote, None, d.reason, key))  # fmt: skip
+        return out
 
     # ------------------------------------------------------------- internals
     @staticmethod
@@ -198,8 +258,16 @@ class Tier2Judge:
         assert b is not None
         return (tokens_in * b.price_in_per_mtok + tokens_out * b.price_out_per_mtok) / 1e6
 
-    def _call_api(self, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
-        est_in = (len(SYSTEM_PROMPT) + len(user)) / 3.0  # conservative chars→tokens
+    def _call_api(
+        self,
+        user: str,
+        key: str,
+        rules: list[str],
+        system: str = SYSTEM_PROMPT,
+        schema: type[BaseModel] = JudgeOutput,
+        prompt_version: str = cfg.PROMPT_VERSION,
+    ) -> BaseModel:
+        est_in = (len(system) + len(user)) / 3.0  # conservative chars→tokens
         worst = self._cost(int(est_in), cfg.MAX_TOKENS)
         with self._lock:  # check AND reserve atomically, so parallel calls can't overshoot
             committed = self.cache.spent_usd + self._reserved
@@ -210,16 +278,24 @@ class Tier2Judge:
                 )
             self._reserved += worst
         try:
-            return self._send(rule_ids, user, key)
+            return self._send(user, key, rules, system, schema, prompt_version)
         finally:
             with self._lock:
                 self._reserved -= worst
 
-    def _send(self, rule_ids: list[str], user: str, key: str) -> JudgeOutput:
+    def _send(
+        self,
+        user: str,
+        key: str,
+        rules: list[str],
+        system: str,
+        schema: type[BaseModel],
+        prompt_version: str,
+    ) -> BaseModel:
         assert self._backend is not None
         t0 = time.perf_counter()
         try:
-            reply = self._backend.complete(SYSTEM_PROMPT, user)
+            reply = self._backend.complete(system, user, schema)
         except BackendTimeout as exc:
             raise Tier2Error("timeout") from exc
         except BackendError as exc:
@@ -233,8 +309,8 @@ class Tier2Judge:
         # Content-keyed record: no call id, no transcript text. Unusable replies are still
         # charged to the ledger, but their content is never trusted.
         self.cache.put({
-            "key": key, "rules": rule_ids, "model": self.model_id,
-            "prompt_version": cfg.PROMPT_VERSION,
+            "key": key, "rules": rules, "model": self.model_id,
+            "prompt_version": prompt_version,
             "output": reply.output.model_dump() if usable and reply.output else None,
             "stop_reason": reply.stop_reason, "usage": usage,
             "latency_s": round(time.perf_counter() - t0, 2),

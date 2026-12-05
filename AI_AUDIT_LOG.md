@@ -344,3 +344,19 @@ summarises the most significant ones.
   rerun and is part of the release procedure.
 - **Lesson:** "Tests pass" must be checked in the environment the graders use, not only on
   the development machine.
+
+### #25: The new trigger prompt was not part of the verdict version (P7)
+- **What was wrong:** For P7 (ADR-041) I added a second LLM task with its own prompt version
+  (`trigger-v1`) and put it into the trigger cache keys. I did NOT add it to `policy_version`,
+  the idempotency key of the durable verdict store. Editing the trigger prompt would then
+  change verdicts without changing the version, and the store would replay stale verdicts
+  as if they were current: the exact failure the version is meant to prevent.
+  (This release was safe only by accident: P7 also edited the policy pack, which changed
+  its content hash.)
+- **How found:** My own review of the regenerated benchmark header
+  (`…+t2.claude-haiku-5-5.judge-v1`) before committing. The trigger version wasn't in it.
+- **Fix:** The engine appends `trigger-v1` to `policy_version` when trigger confirmation is
+  active (`…judge-v1+trigger-v1`). The ablation `trigger_to_judge=False` keeps the old tag.
+  This is asserted in `test_policy_version_includes_model_hash`.
+- **Lesson:** Whenever a new input can change a verdict, ask "is it in the version?"
+  Cache keys and the verdict version are two different keys; both need it.

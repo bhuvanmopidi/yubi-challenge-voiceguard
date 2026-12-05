@@ -106,6 +106,7 @@ rules:
     applies_to: {}
     params:
       trigger: human_request
+      llm_confirm_trigger: true   # P7: Tier 2 confirms the request (ADR-041); offline unchanged
       satisfied_by: [{type: escalated_to_human}]
       within_agent_turns: 2
     regulation: RBI Integrated Ombudsman / grievance-redress expectations

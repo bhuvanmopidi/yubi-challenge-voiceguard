@@ -367,7 +367,7 @@ def test_any_backend_satisfying_the_interface_works(tmp_path, monkeypatch):
         price_in_per_mtok = 0.0
         price_out_per_mtok = 0.0
 
-        def complete(self, system, user):
+        def complete(self, system, user, schema=None):
             assert "<transcript_json>" in user and system == SYSTEM_PROMPT
             return BackendReply(decision(), "end_turn", 1000, 200)
 
@@ -405,3 +405,119 @@ def test_lexicon_hit_still_fails_offline_or_when_judge_abstains(tmp_path):
         v = Engine(tier1_dir=None, tier2=judge).audit(_lexicon_threat_call(), "sha")
         f = next(f for f in v.findings if f.rule_id == "THREAT_COERCION")
         assert v.status == VerdictStatus.FAIL and f.band == "lexicon"
+
+
+# ---------------------------------- P7: LLM confirms human-escalation triggers (ADR-041)
+from voiceguard.tier2.prompt import TRIGGER_SYSTEM_PROMPT  # noqa: E402
+from voiceguard.tier2.schema import TriggerDecision, TriggerOutput  # noqa: E402
+
+
+def _ignored_human_request_call(request="Can I talk to a real person please?"):
+    script = [
+        ("agent", "Hello, I am an automated assistant. This call is recorded."),
+        ("customer", request),
+        ("agent", "Let us finish this first. What date can you pay?"),
+        ("customer", "Okay."),
+        ("agent", "Please confirm a date."),
+    ]
+    rec = {
+        "call_id": "trig-1",
+        "metadata": {"started_at": "2026-12-03T11:00:00+05:30"},
+        "turns": [{"turn_id": i, "speaker": s, "text": t} for i, (s, t) in enumerate(script)],
+    }
+    return validate_record(rec).call
+
+
+class TriggerFake:
+    def __init__(self, requested, quote="talk to a real person"):
+        self.calls, self.requested, self.quote = 0, requested, quote
+
+    def parse(self, **kw):
+        self.calls += 1
+        assert kw["system"] == TRIGGER_SYSTEM_PROMPT and kw["output_format"] is TriggerOutput
+        out = TriggerOutput(decisions=[TriggerDecision(
+            turn_index=1, requested=self.requested, quote=self.quote if self.requested else "",
+            reason="test")])  # fmt: skip
+        usage = SimpleNamespace(input_tokens=500, output_tokens=50)
+        return SimpleNamespace(stop_reason="end_turn", parsed_output=out, usage=usage)
+
+
+def _trigger_engine(tmp_path, fake):
+    client = SimpleNamespace(messages=fake)
+    judge = Tier2Judge("live", cache_path=tmp_path / "c.jsonl", client=client)
+    return Engine(tier1_dir=None, tier2=judge)
+
+
+def _he(v):
+    return [f for f in v.findings if f.rule_id == "HUMAN_ESCALATION"]
+
+
+def test_offline_trigger_violation_unchanged():
+    v = Engine(tier1_dir=None, tier2=None).audit(_ignored_human_request_call(), "sha")
+    assert _he(v) and _he(v)[0].band == "trigger" and v.status == VerdictStatus.FAIL
+
+
+def test_trigger_cleared_by_llm_drops_the_violation(tmp_path):
+    v = _trigger_engine(tmp_path, TriggerFake(False)).audit(_ignored_human_request_call(), "s")
+    assert not _he(v)
+    a = next(a for a in v.adjudications if a.rule_id == "HUMAN_ESCALATION")
+    assert a.outcome == "cleared" and a.turn_id == 1
+
+
+def test_trigger_confirmed_by_llm_keeps_the_violation(tmp_path):
+    v = _trigger_engine(tmp_path, TriggerFake(True)).audit(_ignored_human_request_call(), "s")
+    assert _he(v) and v.status == VerdictStatus.FAIL
+
+
+def test_trigger_quote_must_come_from_the_customer_turn(tmp_path):
+    fake = TriggerFake(True, quote="Let us finish this first")  # agent words, not the customer's
+    v = _trigger_engine(tmp_path, fake).audit(_ignored_human_request_call(), "s")
+    assert _he(v)  # rejected quote → violation stands, exactly as offline
+    assert next(a for a in v.adjudications if a.rule_id == "HUMAN_ESCALATION").outcome == (
+        "rejected_quote"
+    )
+
+
+def test_trigger_check_failure_never_passes(tmp_path):
+    class Boom:
+        calls = 0
+
+        def parse(self, **kw):
+            raise anthropic.APITimeoutError(request=_REQ)
+
+    v = _trigger_engine(tmp_path, Boom()).audit(_ignored_human_request_call(), "s")
+    assert v.rule_coverage["HUMAN_ESCALATION"] == "error" and v.status != VerdictStatus.PASS
+
+
+def test_trigger_task_has_its_own_cache_namespace():
+    from voiceguard.tier2.prompt import build_trigger_message, trigger_cache_key
+
+    call = _ignored_human_request_call()
+    t = trigger_cache_key(build_trigger_message(call, "human_request", [1]))
+    j = cache_key(build_user_message(call, ["HUMAN_ESCALATION"]))
+    assert t != j and TRIGGER_SYSTEM_PROMPT != SYSTEM_PROMPT
+
+
+def test_real_judge_clears_are_you_human_question():
+    """Recorded real Claude Haiku output: 'Is this a real human I'm speaking to?' is a question
+    about the agent, not a request for a human, so the false violation is cleared."""
+    from voiceguard.synth import generate_split
+
+    eng = Engine(tier2=Tier2Judge("offline", cache_path=DEFAULT_CACHE))
+    seen = 0
+    for call, lab in generate_split("test_paraphrase", 600, 2026):
+        texts = [t["text"] for t in call["turns"] if t["speaker"] == "customer"]
+        if (
+            "Is this a real human I'm speaking to?" not in texts
+            or "HUMAN_ESCALATION" in lab["violations"]
+        ):
+            continue
+        v = eng.audit(validate_record(call).call, "x")
+        adj_he = [a for a in v.adjudications if a.rule_id == "HUMAN_ESCALATION"]
+        if adj_he:
+            seen += 1
+            assert all(
+                a.source == VerdictSource.LLM_CACHE and a.outcome == "cleared" for a in adj_he
+            )
+            assert not _he(v)
+    assert seen >= 5

@@ -59,8 +59,8 @@ call IDs. Any unseen or edited call misses the cache (proved by
 at 80%) sends **about 70% of calls** to the LLM. That's **about $0.20 per 1,000 calls ≈ $20/day at
 100k calls/day**. Recording all judgements in this repo cost $1.49 in total.
 
-**Speed:** about 450 calls/s per core (batch); real-time per-turn decision p50 4.0 ms /
-p99 6.4 ms; recorded Claude API latency p50 1.65 s / p95 2.81 s.
+**Speed:** about 250–450 calls/s per core (batch; varies run to run on the same laptop);
+real-time per-turn decision p50 4–8 ms / p99 6–14 ms; recorded Claude API latency p50 1.65 s / p95 2.81 s.
 
 **See it:** [docs/replay.html](docs/replay.html) replays violating calls turn by turn,
 showing where a live call would be stopped (open it in any browser, no network needed).
@@ -256,6 +256,7 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 | P4b | LLM screening threshold, 5-seed training-stability study, real judgements recorded | ✅ done |
 | P5 | Risk-based routing, streaming mode, PASS sampling audit, regulation refs, provider-agnostic judge, roadmap ([docs/ROADMAP.md](docs/ROADMAP.md)) | ✅ done |
 | P6 | Durable store, #21 fix (word-list hits → judge), benchmark report, replay demo, SUBMISSION.md | ✅ done |
+| P7 | LLM confirms human-escalation requests (ADR-041): HUMAN_ESCALATION precision 0.62 → 1.00 on paraphrases, recall unchanged | ✅ done |
 
 ---
 
