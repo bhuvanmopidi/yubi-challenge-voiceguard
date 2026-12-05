@@ -116,8 +116,9 @@ def parse_line(raw: bytes, lineno: int | None) -> IngestResult | None:
     if len(raw) > MAX_RECORD_BYTES:
         return IngestError(lineno, [f"record exceeds {MAX_RECORD_BYTES} bytes"])
     try:
-        # Strip the line terminator so JSON error columns point at the real position.
-        obj = json.loads(raw.decode("utf-8").rstrip("\r\n"))
+        # Strip the line terminator so JSON error columns point at the real position, and a
+        # UTF-8 byte-order mark (Notepad, PowerShell 5.1 pipes), which is not content.
+        obj = json.loads(raw.decode("utf-8").lstrip("﻿").rstrip("\r\n"))
     except UnicodeDecodeError:
         return IngestError(lineno, ["line is not valid UTF-8"])
     except json.JSONDecodeError as exc:
@@ -139,7 +140,7 @@ def _iter_jsonl(path: Path) -> Iterator[IngestResult]:
 
 def _iter_json(path: Path) -> Iterator[IngestResult]:
     try:
-        obj = json.loads(path.read_text(encoding="utf-8"))
+        obj = json.loads(path.read_text(encoding="utf-8-sig"))  # tolerate a byte-order mark
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:  # JSONDecodeError ⊂ ValueError
         yield IngestError(None, [f"invalid JSON file: {type(exc).__name__}: {exc}"[:500]])
         return

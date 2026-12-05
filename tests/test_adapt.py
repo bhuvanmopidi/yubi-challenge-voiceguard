@@ -204,3 +204,26 @@ def test_invariant_adapter_never_crashes_and_never_passes_on_unknown_time(md, ms
         v = ENGINE.audit(res.call, "s")
         if res.call.metadata.started_at is None and res.call.metadata.direction == "outbound":
             assert v.status != VerdictStatus.PASS
+
+
+# ------------------------------------------------------- byte-order mark (AI_AUDIT_LOG #29)
+def test_utf8_bom_does_not_reject_the_first_record(tmp_path):
+    line = json.dumps(rec(call_id="bom-1"))
+    (tmp_path / "a.jsonl").write_bytes(b"\xef\xbb\xbf" + line.encode() + b"\n" + line.encode())
+    (tmp_path / "b.json").write_bytes(b"\xef\xbb\xbf" + json.dumps([rec(call_id="bom-2")]).encode())
+    (tmp_path / "c.txt").write_bytes(b"\xef\xbb\xbfAgent: " + OPEN.encode() + b"\nCustomer: ok\n")
+    results = list(iter_calls(tmp_path))
+    assert [type(r) for r in results] == [IngestOk, IngestOk, IngestOk, IngestOk]
+    assert [r.call.call_id for r in results][:3] == ["bom-1", "bom-1", "bom-2"]
+
+
+def test_stream_tolerates_a_bom_from_a_powershell_pipe():
+    import io
+
+    from voiceguard.stream import audit_stream
+
+    line = b"\xef\xbb\xbf" + json.dumps(rec(call_id="ps-1")).encode() + b"\n"
+    out = io.StringIO()
+    audit_stream([line], out, ENGINE, None)
+    v = json.loads(out.getvalue().splitlines()[0])
+    assert v["call_id"] == "ps-1" and v["status"] == "PASS"

@@ -413,3 +413,18 @@ summarises the most significant ones.
   `requirements.lock` identical to `uv.lock` (`make lock` regenerates it).
 - **Lesson:** A performance number in the docs is only true when re-measured on the path the
   grader uses (clean cache, fresh clone), not carried forward from an earlier run.
+
+### #29: A UTF-8 byte-order mark made the first record of a file or stream UNVERIFIED
+- **What was wrong:** the JSONL/stream line parser decoded strict UTF-8 and handed the line to
+  `json.loads`, which rejects a leading byte-order mark (BOM). Files saved by Windows Notepad,
+  and anything piped from Windows PowerShell 5.1 with UTF-8 output encoding, start with one.
+  So the first, perfectly valid call came out `UNVERIFIED` with no call id. `.json` files
+  had the same problem (`.txt` already used `utf-8-sig`). Fail-closed held, but a valid call
+  shouldn't fail on an invisible marker, and the demo would have shown it.
+- **How found:** rehearsing the live demo (`Get-Content calls.jsonl | voiceguard stream`)
+  for pre-freeze QA: sample-001 was PASS in batch mode but UNVERIFIED in stream mode. The
+  first bytes of the pipe were `EF BB BF`.
+- **Fix:** strip a leading U+FEFF before parsing a line; read `.json` as `utf-8-sig`. Tests
+  cover BOM-prefixed `.jsonl`, `.json` and `.txt` and a BOM-prefixed stream line.
+- **Lesson:** Test the input path the user will actually use (a Windows shell pipe), not only
+  files the test suite wrote itself.
