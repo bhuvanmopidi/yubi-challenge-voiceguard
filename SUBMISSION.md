@@ -2,7 +2,7 @@
 **Candidate Name:** Mopidi Bhuvan
 **Institution & Roll Identifier:** VIT Vellore | 23BCE0563
 **GitHub Repository Link:** https://github.com/bhuvanmopidi/yubi-challenge-voiceguard
-**Target Commit Hash:** FREEZE_SHA_PLACEHOLDER
+**Target Commit Hash:** 4170413f80494088d7b49a67258f3864d00020b9
 
 ## 1. Problem Definition
 Audit every call (about 100k/day) of AI lending, collections, KYC and wealth agents against Indian regulation (RBI recovery rules, DPDP, Aadhaar Act, SEBI, TRAI). Each verdict must be explainable, calibrated, and never claim "safe" for a call it couldn't check.
