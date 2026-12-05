@@ -69,10 +69,10 @@ others 0.80): <b>72% of calls, $20.16/day</b>.</p>
 
 <h2>6. Throughput and latency</h2>
 <div class="card"><table><tr><th>measure</th><th>value</th></tr>
-<tr><td>batch, degraded offline (calls/s, 1 core)</td><td>482</td></tr>
-<tr><td>batch, with recorded Tier 2 (calls/s, 1 core)</td><td>413</td></tr>
-<tr><td>stream, with recorded Tier 2 (calls/s)</td><td>103</td></tr></table>
-<table><tr><th>latency</th><th>p50</th><th>p95</th><th>p99</th><th>n</th></tr><tr><td>stream_per_call_ms</td><td>9.338</td><td>14.883</td><td>16.621</td><td>300</td></tr><tr><td>incremental_per_turn_ms_tier01</td><td>6.769</td><td>11.124</td><td>13.794</td><td>1424</td></tr><tr><td>tier2_api_latency_s_recorded</td><td>1.630</td><td>2.800</td><td>3.780</td><td>5623</td></tr></table>
+<tr><td>batch, degraded offline (calls/s, 1 core)</td><td>319</td></tr>
+<tr><td>batch, with recorded Tier 2 (calls/s, 1 core)</td><td>264</td></tr>
+<tr><td>stream, with recorded Tier 2 (calls/s)</td><td>102</td></tr></table>
+<table><tr><th>latency</th><th>p50</th><th>p95</th><th>p99</th><th>n</th></tr><tr><td>stream_per_call_ms</td><td>9.512</td><td>14.656</td><td>16.389</td><td>300</td></tr><tr><td>incremental_per_turn_ms_tier01</td><td>7.065</td><td>11.784</td><td>14.046</td><td>1424</td></tr><tr><td>tier2_api_latency_s_recorded</td><td>1.630</td><td>2.800</td><td>3.780</td><td>5623</td></tr></table>
 <p>Units: *_ms are milliseconds; tier2_api_latency_s_recorded is the real Claude API latency in seconds,
 measured while recording. Per-turn = re-auditing the call prefix as each turn arrives (real-time mode cost).</p></div>
 

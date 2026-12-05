@@ -207,6 +207,17 @@ def run(out: Path) -> dict[str, Any]:
                                                     eng.pack.rule_ids)  # fmt: skip
             rep["throughput"].setdefault(mode, []).append(s.calls_per_second)
     rep["throughput"] = {m: statistics.fmean(v) for m, v in rep["throughput"].items()}
+    # veiled threats (template annotation): the subgroup the headline numbers quote
+    from voiceguard.evaluate import _subgroup_recall, _veiled_ids
+
+    rep["veiled_threats"] = {}
+    for mode in modes:
+        hit = n = 0
+        for sp in ("test_heldout", "test_adversarial"):
+            ids = _veiled_ids(list(_jsonl(data / f"{sp}.labels.jsonl")))
+            r = _subgroup_recall(out / mode / f"{sp}.jsonl", ids, "THREAT_COERCION")
+            hit, n = hit + round((r["recall"] or 0) * r["n"]), n + r["n"]
+        rep["veiled_threats"][mode] = {"confirmed": hit, "n": n}
 
     # 2. calibration + conformal coverage (turn level, Tier 1 scores)
     clf = t2_engine.t1.clf

@@ -235,6 +235,10 @@ def cmd_bench(args: argparse.Namespace) -> int:
     rep = run(Path(args.out))
     if args.publish:
         Path(args.publish).write_text((Path(args.out) / "report.html").read_text("utf-8"), "utf-8")
+        # machine-readable twin: tests check every number quoted in SUBMISSION.md / README
+        Path(args.publish).with_name("benchmark_results.json").write_text(
+            json.dumps(rep, indent=1, sort_keys=True) + "\n", "utf-8"
+        )
     secs = time.perf_counter() - t0
     print(f"[voiceguard] benchmark done in {secs:.0f}s -> {args.out}/report.html "
           f"(policy {rep['environment']['policy_version']})")  # fmt: skip

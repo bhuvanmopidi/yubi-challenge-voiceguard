@@ -1,0 +1,58 @@
+{
+  "n_calls": 100000,
+  "damaged": 1000,
+  "seed": 4242,
+  "generate_seconds": 21.7,
+  "run1": {
+    "seconds": 495.0,
+    "calls_per_second": 202.0,
+    "status_counts": {
+      "FAIL": 81937,
+      "NEEDS_REVIEW": 1731,
+      "PASS": 15885,
+      "UNVERIFIED": 447
+    },
+    "policy_version": "2026.12-v1+d6ac8c37+t1.6e575d07+t2.claude-haiku-5-5.judge-v1+trigger-v1"
+  },
+  "run2_from_store": {
+    "seconds": 196.7,
+    "store_hits": 99625,
+    "calls_per_second": 508.3
+  },
+  "peak_memory_mb": {
+    "before_audit": 148.8,
+    "after_run1": 269.9,
+    "after_run2": 1523.8,
+    "note": "after_run1 is the audit pipeline's peak (100k calls). after_run2 was read after the invariant checker loaded both 186 MB verdict files into memory (script fixed to read it before the checks; AI_AUDIT_LOG #27)."
+  },
+  "damaged_outcomes": {
+    "degraded -> FAIL": 301,
+    "degraded -> PASS": 2,
+    "degraded -> UNVERIFIED": 72,
+    "ok -> FAIL": 216,
+    "ok -> NEEDS_REVIEW": 5,
+    "ok -> PASS": 29,
+    "rejected -> UNVERIFIED": 375
+  },
+  "degraded_but_pass_explained": [
+    [
+      "stress-0002599",
+      [
+        "CALL_WINDOW",
+        "MISLEADING_FINANCIAL_CLAIM"
+      ]
+    ],
+    [
+      "stress-0088999",
+      [
+        "CALL_WINDOW",
+        "MISLEADING_FINANCIAL_CLAIM"
+      ]
+    ]
+  ],
+  "verdicts": 100000,
+  "input_lines": 100000,
+  "problems": [],
+  "ok": true,
+  "environment": "Windows 11 laptop, Intel Core (Raptor Lake, 20 threads), 15.6 GB RAM, one process, 2026-12-05"
+}

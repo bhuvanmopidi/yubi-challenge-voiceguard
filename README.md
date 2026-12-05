@@ -77,11 +77,13 @@ call IDs. Any unseen or edited call misses the cache (proved by
 `VOICEGUARD_TIER2=live`.
 
 **Cost:** risk-based routing (collections screened at 95% calibration recall, KYC and wealth
-at 80%) sends **about 70% of calls** to the LLM. That's **about $0.20 per 1,000 calls ≈ $20/day at
+at 80%) sends **72% of calls** to the LLM. That's **about $0.20 per 1,000 calls ≈ $20/day at
 100k calls/day**. Recording all judgements in this repo cost $1.57 in total.
 
-**Speed:** about 250–450 calls/s per core (batch; varies run to run on the same laptop);
-real-time per-turn decision p50 4–8 ms / p99 6–14 ms; recorded Claude API latency p50 1.65 s / p95 2.81 s.
+**Speed:** 319 calls/s offline and 264 with recorded Tier 2, per core (benchmark run;
+laptop timings vary up to 2× between runs); real-time per-turn decision p50 7 ms / p99 14 ms;
+recorded Claude API latency p50 1.63 s / p95 2.80 s. 100k-call stress test: 202 calls/s with store writes,
+270 MB peak (docs/ARCHITECTURE.md).
 
 **See it:** [docs/replay.html](docs/replay.html) replays violating calls turn by turn,
 showing where a live call would be stopped (open it in any browser, no network needed).
@@ -149,10 +151,12 @@ The key is never baked into the image or printed. Live spend is hard-capped at $
 | Re-run the Tier 1 model bake-off | `uv run --with scikit-learn==1.9.1 --with fastembed==0.9.1 python scripts/bakeoff.py --bge` |
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
-**Timing (measured, clean-clone check):** fresh `git clone` (4.2 s) + `docker build` with an
-empty build cache (28.7 s, including base-image pulls and dependency download) + `docker run`
-(20.5 s) = **53.3 s** (the limit is 3 minutes). In-container `pytest`: 174 passed. The image is
-865 MB. The Tier 1 model is committed and sha256-pinned, not trained during the build.
+**Timing (measured 2026-12-05, clean room):** all Docker images and build cache pruned, fresh
+`git clone`, then the one command above: `docker build` + `docker run` = **88.7 s and 89.5 s**
+(two runs) on a ~19 Mbit/s link, where the build is mostly download time (faster
+on a faster connection); the brief's limit is 3 minutes. The default run also completes with
+`--network none`. In-container `pytest`: all tests pass. The Tier 1 model is committed and
+sha256-pinned, not trained during the build.
 
 The default container command is `voiceguard demo`. It:
 
