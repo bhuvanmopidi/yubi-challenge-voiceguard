@@ -5,7 +5,7 @@
 **Target Commit Hash:** FREEZE_SHA_PLACEHOLDER
 
 ## 1. Problem Definition
-Audit every call (about 100k/day) of AI lending, collections, KYC and wealth agents against Indian regulation (RBI recovery rules, DPDP, Aadhaar Act, SEBI, TRAI). Each verdict must be explainable and calibrated, and must never claim "safe" for a call it couldn't check.
+Audit every call (about 100k/day) of AI lending, collections, KYC and wealth agents against Indian regulation (RBI recovery rules, DPDP, Aadhaar Act, SEBI, TRAI). Each verdict must be explainable, calibrated, and never claim "safe" for a call it couldn't check.
 
 ## 2. Solution Approach with Use Case
 1. A compliance analyst drops transcripts (JSONL, JSON or plain text) and platform events into a folder, or streams them.
@@ -22,7 +22,7 @@ Trade-offs: fail-closed over availability; frozen labels over tuning; template-g
 - **Formulation:** each rule is a predicate over (turns, events, metadata): a deterministic monitor, or per-turn calibrated classification with split-conformal false-alarm control (≤ β). Verdict precedence: FAIL > UNVERIFIED > NEEDS_REVIEW > PASS.
 - **Tier 0:** six rule kinds (calling window, opening disclosure, precedence, checksum-anchored PII, response obligation, semantic) in versioned YAML.
 - **Tier 1:** char-TF-IDF plus static embeddings (vendored, sha-pinned), logistic regression per head, chosen by leave-one-family-out validation; Platt scaling and conformal bands fitted out-of-family.
-- **Tier 2:** a provider-agnostic Claude Haiku judge gets redacted transcripts as escaped data, returns structured output; quotes are verified verbatim; errors fail closed. Risk-based routing (collections 95% screening recall, others 80%). The committed cache is a recorded API replay keyed by content hash.
+- **Tier 2:** a provider-agnostic Claude Haiku judge gets redacted transcripts as escaped data, returns structured output; quotes are verified verbatim; errors fail closed. Risk-based routing (collections 95% screening recall, others 80%). The committed cache replays recorded API responses by content hash.
 - Batch scoring per 256 calls; SQLite store keyed on (content hash, policy_version).
 
 ## 5. Invariants, Concurrency & Edge Conditions
@@ -38,7 +38,7 @@ Frozen synthetic sets (labels by construction, 600 calls each, seed 2026, unseen
 - **With recorded Tier 2:** threat recall 15/15 held-out [0.51, 1.00], 26/26 paraphrase, 24/24 adversarial [0.68, 1.00]; strict precision 1.00, 0.93, 0.89; veiled threats 16/16. Human-escalation precision 0.62 → 1.00 on paraphrases.
 - **Speed:** 336 calls/s offline, 275 with Tier 2 (one core); per-turn decision p99 14 ms; LLM p95 2.80 s. 100k-call stress test: 202 calls/s with store writes, 270 MB peak.
 - **Cost:** 72% of calls routed to the LLM, $20/day at 100k calls; total API spend $1.57.
-- **Environment:** Intel Raptor Lake (20 threads), 15.6 GB RAM, Windows 11 and Linux containers (amd64; arm64 under QEMU), Python 3.12.15. Clean-clone build plus run: 89 s on 19 Mbit/s.
+- **Environment:** Intel Raptor Lake (20 threads), 15.6 GB RAM, Windows 11, Linux containers (amd64; arm64 under QEMU), Python 3.12.15. 88–118 s clean build+run over five runs on a ~2 MB/s link, mostly download time; well under the 3-minute limit.
 
 ## 7. Trade-Off Analysis & Scalability Limits
 - **Trade-offs:** static embeddings over contextual bge-small (equal AP, about 500× faster); a committed, sha-pinned model over build-time training.
@@ -52,4 +52,4 @@ Claude Opus 5.5 (Claude Code) was used throughout; 31 documented mistakes are in
 - **#10:** a stuttered Aadhaar was half-redacted, leaking PII; an invariant test caught it, and redaction is now greedy.
 - **#6:** "held-out" templates were near-copies of training wording; Jaccard leakage tests caught them.
 - **#19:** `load_dotenv()` searched upward and loaded the real API key into tests; it now reads only `./.env`.
-- **#28:** the documented 53 s clean build was stale (re-measured: 104 s); one base image and a hash-locked pip install cut it to 89 s.
+- **#28:** the documented 53 s clean build was stale (actually 104 s); one base image and hash-locked pip install cut 14 s.

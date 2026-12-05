@@ -152,10 +152,10 @@ The key is never baked into the image or printed. Live spend is hard-capped at $
 | Print the input JSON Schema | `uv run voiceguard schema` |
 
 **Timing (measured 2026-12-05, clean room):** all Docker images and build cache pruned, fresh
-`git clone`, then the one command above: `docker build` + `docker run` = **88.1–90.6 s**
-(median 89.1 s over four runs) on a ~19 Mbit/s link, where the build is mostly download time (faster
-on a faster connection); the brief's limit is 3 minutes. The default run also completes with
-`--network none`. In-container `pytest`: all tests pass. The Tier 1 model is committed and
+`git clone`, then the one command above: **88–118 s clean build+run over five runs on a
+~2 MB/s link, mostly download time; well under the 3-minute limit** (faster on a faster
+connection; the slowest run spent 20 s pulling the base image and 48 s in `pip install`). The
+default run also completes with `--network none`. In-container `pytest`: all tests pass. The Tier 1 model is committed and
 sha256-pinned, not trained during the build.
 
 The default container command is `voiceguard demo`. It:
