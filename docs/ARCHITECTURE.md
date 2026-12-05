@@ -155,8 +155,30 @@ Guarantees added in P3:
 16. **Conformal false-alarm bound (marginal):** tested as an average over 300 calibration
     draws, which is what the theorem promises.
 
-Throughput with Tier 1: about 120 calls/s per core (vs about 700 for Tier 0 alone).
-100k calls/day ≈ 1.2 calls/s, so about 100× headroom on one core.
+Throughput with Tier 1 (P3): about 120 calls/s per core (vs about 700 for Tier 0 alone). Batched
+scoring (P4) raised that to about 250–450; see the 100k stress test below for a full-day run.
+
+### 100k stress test (hardening item 3, `scripts/stress.py`)
+
+One simulated day: **100,000 calls** (fresh seed 4242; held-out, paraphrase and adversarial
+generators), **1% deliberately damaged** (truncated JSON, naive timestamp, dangling event,
+undeclared use case, chat-style aliases, plain-text transcript in JSON, unknown speaker,
+non-object), audited by the default engine (Tier 0+1 + recorded Tier 2) with the durable store,
+then audited again. Laptop, one core, Windows, 2026-12-05:
+
+| Measure | Result |
+|---|---|
+| Run 1 (audit + store writes) | **495 s, 202 calls/s** (a day's traffic in about 8 minutes) |
+| Run 2 (same file, verdicts from the store) | 197 s, 508 calls/s, 99,625 store hits (all readable records) |
+| Peak memory | 149 MB before → **270 MB** after 100k audits (streams in 256-record chunks; flat) |
+| Verdicts | **100,000 for 100,000 input lines**, no crash; run 2 identical to run 1 |
+| Unreadable records (375) | all `UNVERIFIED` with reasons |
+| Degraded records (375) | 301 FAIL, 72 UNVERIFIED, 2 PASS. The 2 PASSes are inbound calls with a naive timestamp, where the calling window doesn't apply (correct; AI_AUDIT_LOG #27) |
+| Aliased / plain-text-in-JSON records (250) | all audited normally (216 FAIL, 29 PASS, 5 NEEDS_REVIEW) |
+| Status mix | FAIL 81,937 · PASS 15,885 · NEEDS_REVIEW 1,731 · UNVERIFIED 447 (synthetic data is violation-heavy by design) |
+
+100k calls/day ≈ 1.2 calls/s, so one core has about 170× headroom. Calls are independent, so
+scaling out is just sharding the input.
 
 ## 9. Tier 2 and runtime changes (P4)
 
