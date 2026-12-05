@@ -13,6 +13,27 @@ error or a timeout, it becomes `UNVERIFIED`. It is never silently counted as `PA
 
 Repository: https://github.com/bhuvanmopidi/yubi-challenge-voiceguard
 
+### In 30 seconds
+
+```bash
+docker build -t voiceguard . && docker run --rm voiceguard          # about 20 s, no API key needed
+docker run --rm -v "$PWD/calls:/in" -v "$PWD/out:/app/out" voiceguard \
+  voiceguard run --input /in                                         # your own files or folder
+```
+
+- **Input it accepts:** JSONL / JSON / plain-text `Agent: … Customer: …` transcripts, or a
+  directory of them. Common field names from other platforms (`role`/`content`,
+  `user`/`assistant`, `start_time`, …) are mapped ([docs/INPUT_FORMAT.md](docs/INPUT_FORMAT.md)).
+- **Never crashes, never fakes a PASS:** an unreadable record → `UNVERIFIED` with reasons. A
+  call with one bad fact (e.g. a timestamp without a timezone) is still audited: only the rules
+  that need that fact are `unverifiable`, so a threat in it is still a `FAIL` with evidence.
+- **Rules are data:** a new rule, ID type, use case, calling window or LLM-routing threshold
+  is a YAML edit, validated at startup ([docs/POLICIES.md](docs/POLICIES.md)).
+- **Three tiers:** deterministic checks + checksums → calibrated classifier → Claude judge only
+  for the uncertain ~70% of calls, with every quote checked against the transcript.
+- **Honest numbers:** held-out, paraphrased and adversarial sets the models never saw, with
+  template-grouped confidence intervals (below).
+
 ---
 
 ## Results at a glance
@@ -57,7 +78,7 @@ call IDs. Any unseen or edited call misses the cache (proved by
 
 **Cost:** risk-based routing (collections screened at 95% calibration recall, KYC and wealth
 at 80%) sends **about 70% of calls** to the LLM. That's **about $0.20 per 1,000 calls ≈ $20/day at
-100k calls/day**. Recording all judgements in this repo cost $1.49 in total.
+100k calls/day**. Recording all judgements in this repo cost $1.57 in total.
 
 **Speed:** about 250–450 calls/s per core (batch; varies run to run on the same laptop);
 real-time per-turn decision p50 4–8 ms / p99 6–14 ms; recorded Claude API latency p50 1.65 s / p95 2.81 s.
