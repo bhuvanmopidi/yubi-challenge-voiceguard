@@ -9,7 +9,7 @@ rejected, and the consequences. New entries go at the bottom.
 
 - **Context:** About 2.5 days to build. We need ML/stats libraries and strict reproducibility.
 - **Decision:** Python 3.12. Exact `==` pins in `pyproject.toml`, and `uv.lock` with hashes for
-  the full dependency tree. Docker builds run `uv sync --frozen`.
+  the full dependency tree. Docker builds install the hash-locked export of it (ADR-043).
 - **Rejected:** Rust or Go would be faster per call, but our workload (about 1.2 calls/s on
   average) is nowhere near CPU-bound in Python, and they would cost days. pip +
   requirements.txt has no lockfile hashes by default and resolves more slowly.
@@ -393,3 +393,15 @@ rejected, and the consequences. New entries go at the bottom.
   calibration AP (0.635 → 0.613). The limit is template diversity, not volume.
 - **100k stress test** (ARCHITECTURE.md): 202 calls/s, 270 MB peak, 100,000 verdicts for 100,000
   lines, no crash, idempotent re-run from the store.
+
+## ADR-043: The image installs a hash-locked pip export of uv.lock
+
+- **Context:** the clean-room build was 103.6 s against a 90 s target, bandwidth-bound
+  (AI_AUDIT_LOG #28). A separate uv base image costs 22 MB of download per clean build.
+- **Decision:** `uv.lock` stays the source of truth (local dev, `make lock`). The image installs
+  `requirements.lock` (its export, every wheel sha256-pinned) with
+  `pip install --no-deps --no-compile --require-hashes`, without `ruff` (lint only) and `hf_xet`
+  (download accelerator; the embedding model is vendored). Python compiles bytecode lazily
+  (about 1.5 s more per run, about 15 s less per clean build).
+- **Guard:** `tests/test_lockfile.py` fails if the two lockfiles disagree on any version or
+  if a locked package is missing outside the two documented exclusions.

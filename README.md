@@ -318,9 +318,10 @@ trade-offs: [docs/DECISIONS.md](docs/DECISIONS.md). The rules:
 ## Reproducibility
 
 - Python is pinned to 3.12 (`.python-version`, `requires-python`).
-- The Docker base images are pinned **by sha256 digest**: `python:3.12.15-slim-bookworm` and
-  `ghcr.io/astral-sh/uv:0.13.1`.
+- The Docker base images are pinned **by sha256 digest**: `python:3.12.15-slim-bookworm` (a multi-arch
+  manifest list: amd64 and arm64).
 - Direct dependencies are pinned with `==` in `pyproject.toml`. Every transitive dependency is
-  pinned with hashes in `uv.lock`. The Docker build runs `uv sync --frozen`, so it fails instead
-  of silently re-resolving if the lockfile and `pyproject.toml` disagree.
+  pinned with hashes in `uv.lock`. The image installs `requirements.lock` (exported from
+  `uv.lock` by `make lock`) with `pip install --no-deps --require-hashes`, so a changed or
+  unpinned wheel fails the build. A test keeps the two lockfiles identical.
 - Runs are deterministic. There is no network access at runtime and all randomness is seeded.

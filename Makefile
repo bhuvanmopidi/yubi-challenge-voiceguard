@@ -2,7 +2,7 @@
 IMAGE ?= voiceguard
 OUT   ?= $(CURDIR)/out
 
-.PHONY: run run-live build test-docker local test lint fmt schema train train-docker llm-record clean
+.PHONY: run run-live build test-docker local test lint fmt schema lock train train-docker llm-record clean
 
 run: build                      ## build image + run the end-to-end demo offline (outputs in ./out)
 	mkdir -p $(OUT)
@@ -31,6 +31,10 @@ lint:
 fmt:
 	uv run ruff format src tests scripts
 	uv run ruff check --fix src tests scripts
+
+lock:                           ## after a dependency change: re-lock and re-export the image's requirements
+	uv lock
+	uv export --frozen --group dev --no-emit-project --no-emit-package ruff --no-emit-package hf-xet -o requirements.lock
 
 schema:                         ## regenerate docs/schema/call.schema.json from the pydantic models
 	uv run voiceguard schema > docs/schema/call.schema.json

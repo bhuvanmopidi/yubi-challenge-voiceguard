@@ -395,3 +395,21 @@ summarises the most significant ones.
   arguments and returns NaN on failure instead of 0.
 - **Lesson:** A test fixture must not squat on names the product may legitimately use, and an
   invariant check needs the same applicability logic as the code it checks.
+
+### #28: The documented clean-build time was stale and over the target (pre-freeze QA)
+- **What was wrong:** README said a clean build + run took 53.3 s, measured once in P6. A real
+  clean room today (all images and build cache pruned, fresh `git clone`, the README's exact
+  command) took **103.6 s**, over the 90 s target. The build is bandwidth-bound: this machine
+  downloads at about 2.4 MB/s (measured with a 35 MB wheel), and the build pulled two base images
+  (python + uv, 70 MB) plus about 75 MB of wheels, compiled every `.pyc`, and installed a linter
+  (`ruff`) and an HF download accelerator (`hf_xet`) that the image never uses.
+- **How found:** the clean-room timing asked for in pre-freeze QA. I had re-quoted the P6
+  number instead of re-measuring it.
+- **Fix:** one base image (`python:slim`, multi-arch digest); dependencies from
+  `requirements.lock` (exported from `uv.lock`, hash-pinned) with
+  `pip install --no-deps --no-compile --require-hashes`; `ruff` and `hf_xet` excluded. Measured
+  variants from the same clean state: uv+bytecode 102–104 s, uv without bytecode 91–93 s,
+  pip+bytecode 96 s, **pip without bytecode 87–88 s**. `tests/test_lockfile.py` keeps
+  `requirements.lock` identical to `uv.lock` (`make lock` regenerates it).
+- **Lesson:** A performance number in the docs is only true when re-measured on the path the
+  grader uses (clean cache, fresh clone), not carried forward from an earlier run.
