@@ -64,7 +64,12 @@ def cmd_generate(args: argparse.Namespace) -> int:
 def cmd_train(args: argparse.Namespace) -> int:
     from voiceguard.tier1.train import train
 
-    m = train(args.out, seed=args.seed)
+    vocab = None
+    if args.vocab_from:  # reproduce a shipped model even if the lexicon changed since
+        from voiceguard.tier1.classifier import load_classifier
+
+        vocab = load_classifier(Path(args.vocab_from)).vocab
+    m = train(args.out, seed=args.seed, vocab=vocab)
     print(f"[voiceguard] Tier 1 trained in {m['seconds']}s -> {args.out}")
     print(f"[voiceguard] sha256 {m['sha256']}")
     print("[voiceguard] if this is the committed model, set voiceguard.tier1.PINNED_MODEL_SHA256")
@@ -274,6 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     tr = sub.add_parser("train", help="train + calibrate the Tier 1 classifier (seeded)")
     tr.add_argument("--out", default=str(DEFAULT_MODEL_DIR))
     tr.add_argument("--seed", type=int, default=7)
+    tr.add_argument("--vocab-from", default=None, help="reuse this model dir's vocabulary")
     tr.set_defaults(func=cmd_train)
 
     gen = sub.add_parser("generate", help="generate labelled synthetic evaluation splits")

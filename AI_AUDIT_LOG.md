@@ -428,3 +428,18 @@ summarises the most significant ones.
   cover BOM-prefixed `.jsonl`, `.json` and `.txt` and a BOM-prefixed stream line.
 - **Lesson:** Test the input path the user will actually use (a Windows shell pipe), not only
   files the test suite wrote itself.
+
+### #30: Adding words to the lexicon broke "retraining reproduces the committed model"
+- **What was wrong:** `train()` builds the ASR split-word-repair vocabulary from the
+  *current* lexicon. The shipped model pickles the vocabulary it was trained with, so the
+  runtime is unaffected. But after a live YAML change that adds trigger/statement words
+  (LIVE_CHANGES R1), retraining no longer reproduced the pinned model, and
+  `test_retraining_reproduces_the_committed_model` failed. A config-only change turned the
+  suite red for a reason unrelated to the change.
+- **How found:** the pre-freeze QA drill, which applies each LIVE_CHANGES recipe on a throwaway
+  branch and runs the FULL suite. R2–R5 were green; R1 failed only this test.
+- **Fix:** `train(vocab=...)` / `voiceguard train --vocab-from DIR`. Reproduction (the test,
+  `make train`, `make train-docker`) uses the shipped model's own vocabulary; a new model
+  still defaults to the current lexicon.
+- **Lesson:** A reproducibility check must pin *all* its inputs, including the ones that live
+  in config files that are meant to change.

@@ -173,9 +173,13 @@ def test_retraining_reproduces_the_committed_model(tmp_path):
     """`make train` must reproduce the committed model: byte-identical on the same platform
     and library versions; otherwise identical probe scores (|diff| <= 1e-6) and thresholds."""
     from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
+    from voiceguard.tier1.classifier import load_classifier
 
     committed = json.loads((DEFAULT_MODEL_DIR / "manifest.json").read_text("utf-8"))
-    fresh = train(tmp_path, seed=committed["seed"])
+    # the shipped model's own vocabulary: a lexicon edit made later (e.g. a live YAML rule)
+    # must not make reproduction fail (found by the LIVE_CHANGES drill, AI_AUDIT_LOG #30)
+    vocab = load_classifier(DEFAULT_MODEL_DIR).vocab
+    fresh = train(tmp_path, seed=committed["seed"], vocab=vocab)
     if fresh["build"] == committed["build"]:
         assert fresh["sha256"] == PINNED_MODEL_SHA256
     for head, scores in committed["probe_scores"].items():

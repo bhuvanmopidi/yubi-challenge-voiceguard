@@ -40,10 +40,10 @@ schema:                         ## regenerate docs/schema/call.schema.json from 
 	uv run voiceguard schema > docs/schema/call.schema.json
 
 train:                          ## reproduce the committed Tier 1 model (models/tier1, seed 42)
-	uv run voiceguard train --out models/tier1 --seed 42
+	uv run voiceguard train --out models/tier1 --seed 42 --vocab-from models/tier1
 
 train-docker: build             ## same, inside the Linux container (canonical build environment)
-	docker run --rm -v "$(CURDIR)/models:/app/models" $(IMAGE) voiceguard train --out /app/models/tier1 --seed 42
+	docker run --rm -v "$(CURDIR)/models:/app/models" $(IMAGE) voiceguard train --out /app/models/tier1 --seed 42 --vocab-from /app/models/tier1
 
 llm-record:                     ## record real Tier 2 judgements into the committed cache (needs .env)
 	uv run voiceguard llm-record

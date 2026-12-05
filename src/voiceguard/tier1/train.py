@@ -49,10 +49,14 @@ def train(
     alpha: float = DEFAULT_ALPHA,
     beta: float = DEFAULT_BETA,
     rho: float = DEFAULT_RHO,
+    vocab: frozenset[str] | None = None,
 ) -> dict[str, Any]:
+    """``vocab``: the ASR split-word-repair vocabulary. Default: built from the CURRENT
+    lexicon (a new model). To reproduce a shipped model after the lexicon has changed (e.g. a
+    live rule added words), pass that model's own vocabulary (``--vocab-from``)."""
     t0 = time.perf_counter()
     pack = load_policy_pack()
-    clf = TurnClassifier(vocab=Lexicon(pack.lexicon_data).vocab)
+    clf = TurnClassifier(vocab=vocab if vocab is not None else Lexicon(pack.lexicon_data).vocab)
     train_rows = _rows("train", n_train, seed)
     calib_rows = _rows("calib", n_calib, seed)
     clf.fit(train_rows)
