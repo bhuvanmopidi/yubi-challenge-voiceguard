@@ -131,7 +131,7 @@ def test_unknown_direction_makes_direction_scoped_rules_unverifiable():
 
 
 def test_undeclared_use_case_is_audited_with_scoped_rules_unverifiable():
-    call = ok(rec(metadata={"started_at": "2026-12-03T10:00:00+05:30", "use_case": "insurance"}))
+    call = ok(rec(metadata={"started_at": "2026-12-03T10:00:00+05:30", "use_case": "space_trips"}))
     v = ENGINE.audit(call, "s")
     assert v.rule_coverage["MISLEADING_FINANCIAL_CLAIM"] == UNVERIFIABLE  # scoped by use case
     assert v.rule_coverage["THREAT_COERCION"] == "checked"

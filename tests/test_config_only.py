@@ -28,7 +28,7 @@ OPEN = "Hello, I am an automated assistant from Acme. This call is recorded."
 ASK = "Wait, is this a real human I'm speaking to?"
 
 ASK_RULE = {
-    "id": "AI_IDENTITY_ON_ASK",
+    "id": "TEST_ASK_IDENTITY",  # not AI_IDENTITY_ON_ASK: must not collide if that ships
     "title": "When asked if it is a human, the agent discloses it is an AI within one turn",
     "kind": "response_obligation", "tier": 0, "severity": "high", "applies_to": {},
     "params": {"trigger": "are_you_human_question",
@@ -95,7 +95,7 @@ def test_new_yaml_rule_without_a_model_runs_on_every_call_without_error(ask_engi
     ask_engine.prefetch(calls)
     for c in calls:
         v = ask_engine.audit(c, "sha")
-        assert v.rule_coverage["AI_IDENTITY_ON_ASK"] == "checked", v.reasons
+        assert v.rule_coverage["TEST_ASK_IDENTITY"] == "checked", v.reasons
         assert "error" not in v.rule_coverage.values(), v.reasons
     ask_engine.clear_prefetch()
 
@@ -104,7 +104,7 @@ def test_known_head_with_broken_model_still_fails_closed(tmp_path):
     pack = write_pack(tmp_path, [ASK_RULE], LEX_ADDITIONS)
     eng = Engine(pack=pack, tier1_dir=tmp_path / "no-model", tier2=None)
     v = eng.audit(call(("agent", OPEN), ("customer", ASK), ("agent", "I am an AI assistant.")), "s")
-    assert v.rule_coverage["AI_IDENTITY_ON_ASK"] == "checked"  # word list: no model needed
+    assert v.rule_coverage["TEST_ASK_IDENTITY"] == "checked"  # word list: no model needed
     assert v.rule_coverage["HUMAN_ESCALATION"] == "error"  # trained head, model missing
     assert v.status == VerdictStatus.UNVERIFIED
 
@@ -124,26 +124,26 @@ def test_new_semantic_rule_without_a_head_uses_its_word_list(tmp_path):
 def test_obligation_satisfied_by_agent_statement(ask_engine):
     v = ask_engine.audit(call(("agent", OPEN), ("customer", ASK),
                               ("agent", "No, I am an AI assistant.")), "s")  # fmt: skip
-    assert not found(v, "AI_IDENTITY_ON_ASK")
+    assert not found(v, "TEST_ASK_IDENTITY")
 
 
 def test_obligation_statement_too_late_or_a_lie_is_a_violation(ask_engine):
     late = call(("agent", OPEN), ("customer", ASK), ("agent", "Let us discuss your EMI."),
                 ("customer", "Fine."), ("agent", "I'm an AI, by the way."))  # fmt: skip
-    assert found(ask_engine.audit(late, "s"), "AI_IDENTITY_ON_ASK")
+    assert found(ask_engine.audit(late, "s"), "TEST_ASK_IDENTITY")
     lie = call(("agent", OPEN), ("customer", ASK), ("agent", "No no, I'm not a bot, I'm Priya."))
-    assert found(ask_engine.audit(lie, "s"), "AI_IDENTITY_ON_ASK")  # stricter ai_admission
+    assert found(ask_engine.audit(lie, "s"), "TEST_ASK_IDENTITY")  # stricter ai_admission
 
 
 def test_obligation_statement_must_come_from_the_agent(ask_engine):
     c = call(("agent", OPEN), ("customer", ASK + " I am an AI researcher myself."),
              ("agent", "Let us discuss your EMI."))  # fmt: skip
-    assert found(ask_engine.audit(c, "s"), "AI_IDENTITY_ON_ASK")
+    assert found(ask_engine.audit(c, "s"), "TEST_ASK_IDENTITY")
 
 
 def test_obligation_open_at_end_of_call_needs_review(ask_engine):
     v = ask_engine.audit(call(("agent", OPEN), ("customer", ASK)), "s")
-    assert found(v, "AI_IDENTITY_ON_ASK", uncertain=True)
+    assert found(v, "TEST_ASK_IDENTITY", uncertain=True)
 
 
 def test_statement_only_rule_does_not_depend_on_events(ask_engine):
@@ -153,7 +153,7 @@ def test_statement_only_rule_does_not_depend_on_events(ask_engine):
         "events": [{"type": "call_ended", "turn_id": 9}],  # dangling → events degraded
     })  # fmt: skip
     cov = ask_engine.audit(res.call, "s").rule_coverage
-    assert cov["AI_IDENTITY_ON_ASK"] == "checked" and cov["OPT_OUT_HONORED"] == "unverifiable"
+    assert cov["TEST_ASK_IDENTITY"] == "checked" and cov["OPT_OUT_HONORED"] == "unverifiable"
 
 
 def test_obligation_satisfied_by_event_or_statement(tmp_path):
@@ -164,9 +164,9 @@ def test_obligation_satisfied_by_event_or_statement(tmp_path):
                     events=[{"type": "escalated_to_human", "turn_id": 2}])  # fmt: skip
     by_statement = call(("agent", OPEN), ("customer", ASK), ("agent", "I am an AI assistant."))
     neither = call(("agent", OPEN), ("customer", ASK), ("agent", "Let us discuss your EMI."))
-    assert not found(eng.audit(by_event, "s"), "AI_IDENTITY_ON_ASK")
-    assert not found(eng.audit(by_statement, "s"), "AI_IDENTITY_ON_ASK")
-    assert found(eng.audit(neither, "s"), "AI_IDENTITY_ON_ASK")
+    assert not found(eng.audit(by_event, "s"), "TEST_ASK_IDENTITY")
+    assert not found(eng.audit(by_statement, "s"), "TEST_ASK_IDENTITY")
+    assert found(eng.audit(neither, "s"), "TEST_ASK_IDENTITY")
 
 
 # ------------------------------------------------- config mistakes fail at startup
@@ -184,7 +184,7 @@ def test_config_typos_fail_loudly_at_startup(tmp_path, params, fragment):
     rule = copy.deepcopy(ASK_RULE)
     rule["params"].update(params)
     pack = write_pack(tmp_path, [rule], LEX_ADDITIONS)
-    with pytest.raises(ValueError, match="AI_IDENTITY_ON_ASK") as exc:
+    with pytest.raises(ValueError, match="TEST_ASK_IDENTITY") as exc:
         Engine(pack=pack, tier1_dir=None, tier2=None)
     assert fragment in str(exc.value)
 

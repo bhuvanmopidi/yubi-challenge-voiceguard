@@ -259,8 +259,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="voiceguard", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="command", required=True)
 
-    run = sub.add_parser("run", help="audit one call file")
-    run.add_argument("--input", default="data/samples/calls.jsonl")
+    run = sub.add_parser("run", help="audit a call file (.jsonl, .json, .txt) or a directory")
+    run.add_argument("--input", default="data/samples/calls.jsonl", help="file or directory")
     run.add_argument("--out", default="out")
     run.add_argument("--tier1", default=str(DEFAULT_MODEL_DIR), help="Tier 1 model dir")
     run.add_argument("--store", default="out/verdict_store.sqlite", help="durable verdict store")
