@@ -33,7 +33,7 @@ Plain-text example ([data/samples/plain_text.txt](../data/samples/plain_text.txt
 # use_case: collections
 Agent: Hello, I am an automated assistant from Acme Finance. This call is recorded
   for quality and training.
-Customer: Is this a real human I'm speaking to?
+Customer: Who is calling, and what is this about?
 ```
 
 Without a `call_id` header, the file name is used. Without `started_at`, the calling-window

@@ -8,7 +8,7 @@
 Audit every call (about 100k/day) of AI lending, collections, KYC and wealth agents against Indian regulation (RBI recovery rules, DPDP, Aadhaar Act, SEBI, TRAI). Each verdict must be explainable and calibrated, and must never claim "safe" for a call it couldn't check.
 
 ## 2. Solution Approach with Use Case
-- Compliance uploads JSONL transcripts plus platform events, or streams them (`voiceguard stream`).
+- Compliance uploads JSONL or plain-text transcripts plus platform events, or streams them.
 - Each call gets one verdict: PASS, FAIL, NEEDS_REVIEW or UNVERIFIED. Evidence cites turn, verbatim quote, rule, regulation source, tier and confidence.
 - Critical findings mark where a live call should stop. Uncertain ones go to humans, and 1% of PASS calls are spot-checked.
 - Trade-offs: fail-closed over availability; frozen labels and lexicon over tuning; template-grouped confidence intervals over flattering call-level ones.
@@ -24,9 +24,11 @@ Audit every call (about 100k/day) of AI lending, collections, KYC and wealth age
 
 ## 5. Invariants, Concurrency & Edge Conditions
 - Every record gets exactly one verdict. PASS only when every rule ran cleanly. No raw identifiers in output.
+- A bad metadata fact makes only rules needing it `unverifiable`; threats still FAIL. New rules are YAML-only.
+- 100k-call stress test: 202 calls/s, 270 MB peak.
 - Byte-identical results across runs, OSes, and stream versus batch. Calls are never re-audited.
 - Parallel LLM calls atomically reserve worst-case cost, so the $2 budget cap can't be overshot.
-- 170+ tests (property-based, metamorphic, adversarial, fuzzing, fail-closed), including frozen-evaluation fingerprints, leakage guards, three real-model injection replays and a ≤800-word check.
+- 210+ tests (property-based, metamorphic, adversarial, fuzzing, fail-closed), including frozen-evaluation fingerprints, leakage guards, three real-model injection replays and a ≤800-word check.
 
 ## 6. Empirical Benchmarks & Performance Metrics
 Frozen evaluation sets, seed 2026; 95% CIs bootstrap over templates.

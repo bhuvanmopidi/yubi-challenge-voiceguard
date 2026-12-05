@@ -151,6 +151,8 @@ def test_plain_text_sample_is_audited():
     assert [t.speaker for t in call.turns][:2] == [Speaker.AGENT, Speaker.CUSTOMER]
     assert "training" in call.turns[0].text  # wrapped line joined to its turn
     assert ENGINE.audit(call, res.input_sha256).status == VerdictStatus.PASS
+    # the Docker demo runs the full engine (Tier 1 + recorded Tier 2): same answer there
+    assert Engine().audit(call, res.input_sha256).status == VerdictStatus.PASS
 
 
 def test_plain_text_multiple_calls_and_garbage(tmp_path):
