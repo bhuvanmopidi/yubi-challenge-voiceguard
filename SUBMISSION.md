@@ -48,7 +48,7 @@ Frozen synthetic sets (labels by construction, 600 calls each, seed 2026, unseen
   - *Single process:* stateless workers behind Kafka partitioned by call ID; the 1% QA sample tightens to ±0.3 pp per week.
 
 ## 8. AI Assistance Audit Log
-Claude Opus 5.5 (Claude Code) was used throughout; 30 documented mistakes are in `AI_AUDIT_LOG.md`.
+Claude Opus 5.5 (Claude Code) was used throughout; 31 documented mistakes are in `AI_AUDIT_LOG.md`.
 - **#10:** a stuttered Aadhaar was half-redacted, leaking PII; an invariant test caught it, and redaction is now greedy.
 - **#6:** "held-out" templates were near-copies of training wording; Jaccard leakage tests caught them.
 - **#19:** `load_dotenv()` searched upward and loaded the real API key into tests; it now reads only `./.env`.

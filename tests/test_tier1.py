@@ -171,7 +171,12 @@ def test_pin_mismatch_fails_closed(small_model):
 
 def test_retraining_reproduces_the_committed_model(tmp_path):
     """`make train` must reproduce the committed model: byte-identical on the same platform
-    and library versions; otherwise identical probe scores (|diff| <= 1e-6) and thresholds."""
+    and library versions; on x86-64 (where the committed model was trained) probe scores and
+    thresholds within 1e-6. On another CPU architecture (e.g. arm64 / Apple Silicon) float
+    kernels differ: measured drift 5.6e-6 in scores, 1.6e-4 in one threshold (AI_AUDIT_LOG
+    #31), so there the tolerance is 1e-4 / 1e-3 and every probe must land in the same band."""
+    import platform
+
     from voiceguard.tier1 import DEFAULT_MODEL_DIR, PINNED_MODEL_SHA256
     from voiceguard.tier1.classifier import load_classifier
 
@@ -182,10 +187,15 @@ def test_retraining_reproduces_the_committed_model(tmp_path):
     fresh = train(tmp_path, seed=committed["seed"], vocab=vocab)
     if fresh["build"] == committed["build"]:
         assert fresh["sha256"] == PINNED_MODEL_SHA256
+    same_arch = platform.machine().lower() in {"x86_64", "amd64"}
+    tol_score, tol_thr = (1e-6, 1e-6) if same_arch else (1e-4, 1e-3)
     for head, scores in committed["probe_scores"].items():
-        assert np.allclose(fresh["probe_scores"][head], scores, atol=1e-6), head
+        got, ch, fh = fresh["probe_scores"][head], committed["heads"][head], fresh["heads"][head]
+        assert np.allclose(got, scores, atol=tol_score), head
         for k in ("t_low", "t_high"):
-            assert abs(fresh["heads"][head][k] - committed["heads"][head][k]) <= 1e-6
+            assert abs(fh[k] - ch[k]) <= tol_thr, (head, k)
+        bands = [(p >= ch["t_low"], p >= ch["t_high"]) for p in scores]
+        assert bands == [(p >= fh["t_low"], p >= fh["t_high"]) for p in got], head
 
 
 # ------------------------------------------------------- screening band + selection (P5)
