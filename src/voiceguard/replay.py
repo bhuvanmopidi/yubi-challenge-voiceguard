@@ -80,8 +80,9 @@ def replay_call(call: Call, realtime: Engine, postcall: Engine) -> dict[str, Any
     post = [{"rule": a.rule_id, "outcome": a.outcome, "source": a.source.value, "model": a.model,
              "turn": a.turn_id, "quote": a.quote, "reason": a.reason}
             for a in full.adjudications]  # fmt: skip
-    return {"call_id": call.call_id, "use_case": call.metadata.use_case.value,
-            "started_at": call.metadata.started_at.isoformat(), "steps": steps,
+    return {"call_id": call.call_id, "use_case": str(call.metadata.use_case),
+            "started_at": (call.metadata.started_at.isoformat()
+                               if call.metadata.started_at else "unknown"), "steps": steps,
             "stop_at": stop_at, "postcall": post, "final_status": full.status.value}  # fmt: skip
 
 

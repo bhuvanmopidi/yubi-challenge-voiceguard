@@ -60,19 +60,27 @@
           "type": "string"
         },
         "started_at": {
-          "description": "Call start as ISO-8601 with UTC offset, e.g. 2026-12-04T10:15:00+05:30. Naive timestamps are rejected: the calling-window rule needs a timezone.",
-          "format": "date-time",
-          "title": "Started At",
-          "type": "string"
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Call start as ISO-8601 with UTC offset, e.g. 2026-12-04T10:15:00+05:30. Missing or naive (no offset) \u2192 the call is still audited, but rules that need the start time (calling window) are 'unverifiable', so the call can't PASS.",
+          "title": "Started At"
         },
         "use_case": {
-          "$ref": "#/$defs/UseCase",
-          "default": "other"
+          "default": "other",
+          "description": "Use case slug, e.g. collections. Values the policy pack doesn't declare make use-case-specific rules 'unverifiable'.",
+          "pattern": "^[a-z][a-z0-9_]{0,31}$",
+          "title": "Use Case",
+          "type": "string"
         }
       },
-      "required": [
-        "started_at"
-      ],
       "title": "CallMetadata",
       "type": "object"
     },
@@ -200,17 +208,6 @@
       ],
       "title": "Turn",
       "type": "object"
-    },
-    "UseCase": {
-      "enum": [
-        "collections",
-        "lending",
-        "kyc",
-        "wealth_advisory",
-        "other"
-      ],
-      "title": "UseCase",
-      "type": "string"
     }
   },
   "additionalProperties": true,
@@ -221,6 +218,14 @@
       "pattern": "^[A-Za-z0-9._:\\-]+$",
       "title": "Call Id",
       "type": "string"
+    },
+    "degraded": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "Set by VoiceGuard's input adapter, never by producers: metadata facts that were missing or invalid and were dropped (fact \u2192 why). Rules that need one of them report 'unverifiable' instead of the whole call being rejected.",
+      "title": "Degraded",
+      "type": "object"
     },
     "events": {
       "items": {

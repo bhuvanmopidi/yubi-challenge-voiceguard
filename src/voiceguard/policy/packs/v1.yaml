@@ -16,6 +16,10 @@
 version: "2026.12-v1"
 lexicons: ../lexicons/v1.yaml   # detection vocabulary; hashed into the effective version
 
+# Use cases this pack knows (input metadata.use_case). Adding one is config-only; a call with
+# an undeclared use case is audited, but use-case-specific rules on it are 'unverifiable'.
+use_cases: [collections, lending, kyc, wealth_advisory, other]
+
 # Risk-based Tier 2 routing (P5): per use case, the share of out-of-family calibration
 # positives the LLM screening threshold must keep. Higher = more calls judged = more cost.
 tier2_screening:

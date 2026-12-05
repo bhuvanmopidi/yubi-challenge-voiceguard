@@ -360,3 +360,17 @@ summarises the most significant ones.
   This is asserted in `test_policy_version_includes_model_hash`.
 - **Lesson:** Whenever a new input can change a verdict, ask "is it in the version?"
   Cache keys and the verdict version are two different keys; both need it.
+
+### #26: Three bugs in my first input-adapter draft (hardening item 1)
+- **What was wrong:**
+  1. The "unknown direction" reason read the value *after* removing it, so it always said `None`.
+  2. `ended_at < started_at` compared ISO strings. `10:00+05:30` vs `05:00Z` sorts wrongly as
+     text, so a valid end time could be dropped.
+  3. `use_case` became a plain string, but `replay.py` still called `.value` on it and crashed.
+- **How found:** (1) and (2) by re-reading the draft before running it. (3) by the existing
+  replay test (`test_replay_marks_stop_point_and_respects_real_time_knowledge`).
+- **Fix:** Capture the value before popping it, compare parsed datetimes, and use `str(use_case)`.
+  An adapter property test (hypothesis, 200 random metadata/turn shapes) now checks the adapter
+  never crashes and that an outbound call with no usable start time is never PASS.
+- **Lesson:** Changing a field's type (enum → str) needs a search for every consumer of
+  that field, not only the places the change was made.

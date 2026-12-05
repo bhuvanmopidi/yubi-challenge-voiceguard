@@ -8,6 +8,10 @@ verdicts), never exceptions that stop the run.
 Supported formats:
 * ``.jsonl``: one call object per line (blank lines skipped)
 * ``.json``:  either a single call object or a list of call objects
+* ``.txt``:   plain-text transcript(s), ``Agent: …`` / ``Customer: …`` lines (see adapt.py)
+* a directory: every supported file in it, in sorted order
+
+Field-name aliases, speaker labels and per-rule degradation of bad metadata: see adapt.py.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from voiceguard.adapt import adapt_record, parse_plain_text
 from voiceguard.schemas import Call
 
 MAX_RECORD_BYTES = 5 * 1024 * 1024  # guard against pathological single records
@@ -95,7 +100,7 @@ def _validate_record(obj: Any, source_line: int | None) -> IngestResult:
             source_line, [f"<root>: expected a JSON object, got {type(obj).__name__}"], None, digest
         )
     try:
-        call = Call.model_validate(obj)
+        call = Call.model_validate(adapt_record(obj))
     except ValidationError as exc:
         return IngestError(
             source_line, _format_validation_error(exc), _best_effort_call_id(obj), digest
@@ -144,13 +149,37 @@ def _iter_json(path: Path) -> Iterator[IngestResult]:
         yield validate_record(rec, i)
 
 
+def _iter_txt(path: Path) -> Iterator[IngestResult]:
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        yield IngestError(None, ["text file is not valid UTF-8"])
+        return
+    for i, item in enumerate(parse_plain_text(text, path.stem), start=1):
+        if isinstance(item, str):
+            yield IngestError(i, [item])
+        else:
+            yield validate_record(item, i)
+
+
+SUPPORTED_SUFFIXES = (".jsonl", ".json", ".txt")
+
+
 def iter_calls(path: str | Path) -> Iterator[IngestResult]:
     """Yield one result per record in ``path``. Never raises for bad content."""
     p = Path(path)
+    if p.is_dir():
+        files = sorted(f for f in p.iterdir() if f.suffix.lower() in SUPPORTED_SUFFIXES)
+        if not files:
+            yield IngestError(None, [f"no .jsonl/.json/.txt files in directory: {p}"])
+        for f in files:
+            yield from iter_calls(f)
+        return
     if not p.is_file():
         yield IngestError(None, [f"input file not found: {p}"])
         return
-    reader = _iter_json if p.suffix.lower() == ".json" else _iter_jsonl
+    suffix = p.suffix.lower()
+    reader = {".json": _iter_json, ".txt": _iter_txt}.get(suffix, _iter_jsonl)
     try:
         yield from reader(p)
     except OSError as exc:  # permissions, file vanished mid-read, etc.

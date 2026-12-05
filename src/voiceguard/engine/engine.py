@@ -17,7 +17,10 @@ Tiers:
           (identical to Tier 0+1).
 
 Fail-closed: a rule that raises is recorded as ``error`` in ``rule_coverage`` and the call
-can never be PASS. If the engine itself fails, the call is UNVERIFIED (safety net in ``audit``).
+can never be PASS. A rule that needs an input fact the adapter had to drop (missing / naive
+``started_at``, unknown timezone, direction or use case, events pointing at unknown turns) is
+``unverifiable``: it is not run, the call can't be PASS, and every other rule still runs.
+If the engine itself fails, the call is UNVERIFIED (safety net in ``audit``).
 """
 
 from __future__ import annotations
@@ -47,6 +50,7 @@ from voiceguard.tier2.config import JUDGED_RULES, mode_from_env
 from voiceguard.tier2.prompt import TRIGGER_PROMPT_VERSION
 
 CHECKED, NOT_APPLICABLE, ERROR = "checked", "not_applicable", "error"
+UNVERIFIABLE = "unverifiable"  # an input fact this rule needs was missing or invalid
 QA_SAMPLE_RULE = "SYS.QA_PASS_SAMPLE"
 _FROM_ENV = object()  # sentinel: build the Tier 2 judge from VOICEGUARD_TIER2
 
@@ -54,7 +58,7 @@ _FROM_ENV = object()  # sentinel: build the Tier 2 judge from VOICEGUARD_TIER2
 def aggregate_status(findings: list[Finding], coverage: dict[str, str]) -> VerdictStatus:
     if any(not f.uncertain for f in findings):
         return VerdictStatus.FAIL
-    if ERROR in coverage.values():
+    if ERROR in coverage.values() or UNVERIFIABLE in coverage.values():
         return VerdictStatus.UNVERIFIED
     if findings:
         return VerdictStatus.NEEDS_REVIEW
@@ -109,6 +113,7 @@ class Engine:
         ]
         for m in self.monitors:  # risk-based screening: target recall per use case
             m.screening = self.pack.tier2_screening
+            m.use_cases = self.pack.use_cases
 
     # ------------------------------------------------------------ PASS sampling audit
     def _qa_sampled(self, input_sha256: str) -> bool:
@@ -173,10 +178,25 @@ class Engine:
         coverage: dict[str, str] = {}
         reasons: list[str] = []
         md = call.metadata
+        unknown = dict(call.degraded)
+        if md.use_case not in self.pack.use_cases:
+            unknown["use_case"] = f"{md.use_case!r} is not a use case declared in the policy pack"
         for mon in self.monitors:
             rule = mon.rule
-            if not rule.applies_to.matches(md.direction, md.use_case):
-                coverage[rule.id] = NOT_APPLICABLE
+            scope = rule.applies_to
+            out_dir = scope.direction and md.direction not in scope.direction
+            out_uc = scope.use_case and md.use_case not in scope.use_case
+            if ("direction" not in unknown and out_dir) or ("use_case" not in unknown and out_uc):
+                coverage[rule.id] = NOT_APPLICABLE  # decided from facts we DO know
+                continue
+            needs = set(mon.needs())
+            needs |= {"direction"} if scope.direction else set()
+            needs |= {"use_case"} if scope.use_case else set()
+            missing = sorted(k for k in needs if k in unknown)
+            if missing:  # per-rule degradation: this rule can't be checked, the others can
+                coverage[rule.id] = UNVERIFIABLE
+                why = "; ".join(f"{k}: {unknown[k]}" for k in missing)
+                reasons.append(f"{rule.id}: unverifiable ({why})")
                 continue
             try:
                 res = mon.check(call)

@@ -135,7 +135,9 @@ empty build cache (28.7 s, including base-image pulls and dependency download) +
 
 The default container command is `voiceguard demo`. It:
 
-1. audits the hand-written samples, including 8 malformed records → `UNVERIFIED`;
+1. audits the hand-written samples: valid calls, degraded / aliased records (bad metadata →
+   only the affected rules `unverifiable`), a plain-text transcript, and 8 unreadable records
+   → `UNVERIFIED`;
 2. generates the labelled evaluation splits (seed 7);
 3. audits every test split **without reading the labels** (Tier 0 + Tier 1 + Tier 2 offline);
 4. scores the verdicts against the labels: recall / precision / **review rate** per rule;

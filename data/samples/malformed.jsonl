@@ -1,8 +1,8 @@
-{"call_id":"bad-naive-ts","metadata":{"started_at":"2026-12-03T10:15:00"},"turns":[{"turn_id":0,"speaker":"agent","text":"hi"}]}
+{"call_id":"bad-no-turns","metadata":{"started_at":"2026-12-03T10:15:00+05:30"}}
 {"call_id":"bad-json", "metadata": {
-{"call_id":"bad-dangling-event","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":0,"speaker":"agent","text":"hi"}],"events":[{"type":"identity_verified","turn_id":7}]}
-{"call_id":"bad-timezone","metadata":{"started_at":"2026-12-03T10:15:00+05:30","customer_timezone":"Mars/Olympus"},"turns":[{"turn_id":0,"speaker":"agent","text":"hi"}]}
+{"call_id":"bad id with spaces","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":0,"speaker":"agent","text":"hi"}]}
+{"call_id":"bad-schema-version","schema_version":"2.0","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":0,"speaker":"agent","text":"hi"}]}
 {"call_id":"bad-turn-order","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":1,"speaker":"agent","text":"a"},{"turn_id":1,"speaker":"customer","text":"b"}]}
-{"call_id":"bad-speaker","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":0,"speaker":"robot","text":"hi"}]}
+{"call_id":"bad-speaker","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[{"turn_id":0,"speaker":"narrator","text":"hi"}]}
 {"call_id":"bad-empty-turns","metadata":{"started_at":"2026-12-03T10:15:00+05:30"},"turns":[]}
 [1, 2, 3]

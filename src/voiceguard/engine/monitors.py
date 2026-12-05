@@ -74,6 +74,7 @@ class Monitor:
         self.rule, self.lex, self.p = rule, lexicon, rule.params
         self.t1 = t1  # None = lexical-only mode (used for the "before" baseline)
         self.screening: Any = None  # risk-based Tier 2 screening config (set by the engine)
+        self.use_cases: frozenset[str] = frozenset()  # use cases the pack declares (engine)
 
     def detected(self, head: str, patterns: Any, turn: Turn) -> bool:
         """Lexicon match OR confident classifier score (statements and triggers)."""
@@ -84,8 +85,15 @@ class Monitor:
     def check(self, call: Call) -> MonitorResult:  # pragma: no cover - interface
         raise NotImplementedError
 
+    def needs(self) -> frozenset[str]:
+        """Input facts this rule can't be checked without (see adapt.py, per-rule degradation)."""
+        return frozenset()
+
 
 class CallingWindowMonitor(Monitor):
+    def needs(self) -> frozenset[str]:
+        return frozenset({"started_at", "customer_timezone"})
+
     def check(self, call: Call) -> MonitorResult:
         start = time.fromisoformat(self.p["start"])
         end = time.fromisoformat(self.p["end"])
@@ -118,6 +126,9 @@ class OpeningDisclosureMonitor(Monitor):
 
 class PrecedenceMonitor(Monitor):
     """Guarded actions must not occur before the required event (same turn counts as after)."""
+
+    def needs(self) -> frozenset[str]:
+        return frozenset({"events"})
 
     def check(self, call: Call) -> MonitorResult:
         guarded = set(self.p["guarded_actions"])
@@ -182,6 +193,9 @@ class ResponseObligationMonitor(Monitor):
     agent turns with the obligation still open → *uncertain* (NEEDS_REVIEW): the customer
     may have hung up, and we can't tell from the transcript.
     """
+
+    def needs(self) -> frozenset[str]:
+        return frozenset({"events"})
 
     def _satisfies(self, e: Any) -> bool:
         for spec in self.p["satisfied_by"]:
@@ -263,6 +277,8 @@ class SemanticMonitor(Monitor):
             if self.t1 is None:
                 continue
             recall = self.screening.recall_for(call.metadata.use_case) if self.screening else None
+            if self.screening and call.metadata.use_case not in self.use_cases:
+                recall = self.screening.max_recall()  # unknown use case → most cautious screen
             band, p = self.t1.band(self.rule.id, t.turn_id, recall)
             if band == "confirm":
                 msg = f"Classifier: calibrated p={p:.2f} in confirm band."

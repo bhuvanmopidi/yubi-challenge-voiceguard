@@ -95,11 +95,10 @@ def cmd_demo(args: argparse.Namespace) -> int:
         )
     print(f"[voiceguard] policy {engine.policy_version}  ({len(engine.monitors)} rules)")
 
-    print("\n== 1. Hand-written samples (valid + malformed) ==")
-    for name in ("calls", "malformed"):
-        s = audit_file(
-            f"data/samples/{name}.jsonl", out / "samples" / f"{name}.verdicts.jsonl", engine
-        )
+    print("\n== 1. Hand-written samples (valid, degraded/aliased, plain text, malformed) ==")
+    for name in ("calls.jsonl", "degraded.jsonl", "plain_text.txt", "malformed.jsonl"):
+        stem = name.split(".")[0]
+        s = audit_file(f"data/samples/{name}", out / "samples" / f"{stem}.verdicts.jsonl", engine)
         _print_summary(s)
 
     print(f"\n== 2. Generate labelled evaluation data (seed={args.seed}, scale={args.scale}) ==")

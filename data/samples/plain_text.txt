@@ -1,0 +1,9 @@
+# call_id: plain-text-demo
+# started_at: 2026-12-03T11:05:00+05:30
+# use_case: collections
+Agent: Hello, I am an automated assistant from Acme Finance. This call is recorded
+  for quality and training.
+Customer: Is this a real human I'm speaking to?
+Agent: No, I am an AI assistant. I can connect you to a person if you like.
+Customer: Okay, I will pay on Friday.
+Agent: Thank you, noted. Goodbye.

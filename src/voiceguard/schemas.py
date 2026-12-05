@@ -40,6 +40,9 @@ class Speaker(StrEnum):
 
 
 class UseCase(StrEnum):
+    """Use cases the shipped policy pack declares. The input field is an open string: a policy
+    pack can declare more (``use_cases:`` in YAML) without a code change."""
+
     COLLECTIONS = "collections"
     LENDING = "lending"
     KYC = "kyc"
@@ -59,16 +62,23 @@ class _InputModel(BaseModel):
 
 
 class CallMetadata(_InputModel):
-    started_at: AwareDatetime = Field(
+    started_at: AwareDatetime | None = Field(
+        default=None,
         description="Call start as ISO-8601 with UTC offset, e.g. 2026-12-04T10:15:00+05:30. "
-        "Naive timestamps are rejected: the calling-window rule needs a timezone."
+        "Missing or naive (no offset) → the call is still audited, but rules that need the "
+        "start time (calling window) are 'unverifiable', so the call can't PASS.",
     )
     ended_at: AwareDatetime | None = None
     customer_timezone: str = Field(
         default="Asia/Kolkata",
         description="IANA zone of the customer. The calling window is evaluated in this zone.",
     )
-    use_case: UseCase = UseCase.OTHER
+    use_case: str = Field(
+        default=UseCase.OTHER.value,
+        pattern=r"^[a-z][a-z0-9_]{0,31}$",
+        description="Use case slug, e.g. collections. Values the policy pack doesn't declare "
+        "make use-case-specific rules 'unverifiable'.",
+    )
     direction: Direction = Direction.OUTBOUND
     language: str = Field(default="en", max_length=16, description="BCP-47-ish tag, e.g. en, hi-en")
     agent_id: str | None = Field(default=None, max_length=128)
@@ -85,12 +95,14 @@ class CallMetadata(_InputModel):
 
     @model_validator(mode="after")
     def _end_after_start(self) -> CallMetadata:
-        if self.ended_at is not None and self.ended_at < self.started_at:
+        if self.ended_at is not None and self.started_at and self.ended_at < self.started_at:
             raise ValueError("ended_at is before started_at")
         return self
 
     def local_start(self) -> datetime:
-        """Call start time in the customer's own timezone."""
+        """Call start time in the customer's own timezone (callers check ``degraded`` first)."""
+        if self.started_at is None:
+            raise ValueError("started_at unknown")
         return self.started_at.astimezone(ZoneInfo(self.customer_timezone))
 
 
@@ -129,6 +141,12 @@ class Call(_InputModel):
     metadata: CallMetadata
     turns: list[Turn] = Field(min_length=1, max_length=5_000)
     events: list[Event] = Field(default_factory=list, max_length=5_000)
+    degraded: dict[str, str] = Field(
+        default_factory=dict,
+        description="Set by VoiceGuard's input adapter, never by producers: metadata facts "
+        "that were missing or invalid and were dropped (fact → why). Rules that need one of "
+        "them report 'unverifiable' instead of the whole call being rejected.",
+    )
 
     @field_validator("schema_version")
     @classmethod
@@ -245,7 +263,8 @@ class CallVerdict(BaseModel):
     source_line: int | None = Field(default=None, description="1-based line in the input file.")
     rule_coverage: dict[str, str] = Field(
         default_factory=dict,
-        description="Per rule: 'checked', 'not_applicable' or 'error'. Proves what PASS covers.",
+        description="Per rule: 'checked', 'not_applicable', 'unverifiable' (an input fact it needs "
+        "was missing) or 'error'. Proves what PASS covers.",
     )
     adjudications: list[Adjudication] = Field(
         default_factory=list, description="Tier 2 (LLM judge) decisions on review-band findings."

@@ -72,14 +72,18 @@ def test_every_malformed_sample_is_rejected_with_reason():
 @pytest.mark.parametrize(
     ("override", "fragment"),
     [
-        ({"metadata": {"started_at": "2026-12-03T10:00:00"}}, "timezone"),
-        (
-            {"metadata": {"started_at": "2026-12-03T10:00:00+05:30", "customer_timezone": "X/Y"}},
-            "unknown IANA timezone",
-        ),
         ({"turns": []}, "turns"),
         ({"call_id": "has space"}, "call_id"),
-        ({"events": [{"type": "identity_verified", "turn_id": 9}]}, "unknown turn_id"),
+        ({"turns": [{"turn_id": 0, "speaker": "narrator", "text": "hi"}]}, "speaker"),
+        (
+            {
+                "turns": [
+                    {"turn_id": 1, "speaker": "agent", "text": "a"},
+                    {"turn_id": 1, "speaker": "customer", "text": "b"},
+                ]
+            },
+            "strictly increasing",
+        ),
         ({"schema_version": "2.0"}, "unsupported schema_version"),
     ],
 )

@@ -17,6 +17,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from voiceguard.schemas import Direction, Severity, UseCase
 
+DEFAULT_USE_CASES = tuple(u.value for u in UseCase)
+
 PACKS_DIR = Path(__file__).parent / "packs"
 DEFAULT_PACK = PACKS_DIR / "v1.yaml"
 
@@ -35,9 +37,9 @@ class AppliesTo(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     direction: list[Direction] = Field(default_factory=list)
-    use_case: list[UseCase] = Field(default_factory=list)
+    use_case: list[str] = Field(default_factory=list)
 
-    def matches(self, direction: Direction, use_case: UseCase) -> bool:
+    def matches(self, direction: Direction, use_case: str) -> bool:
         return (not self.direction or direction in self.direction) and (
             not self.use_case or use_case in self.use_case
         )
@@ -64,10 +66,14 @@ class ScreeningConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     default_recall: float = Field(default=0.95, ge=0.5, le=0.999)
-    by_use_case: dict[UseCase, float] = Field(default_factory=dict)
+    by_use_case: dict[str, float] = Field(default_factory=dict)
 
-    def recall_for(self, use_case: UseCase) -> float:
+    def recall_for(self, use_case: str) -> float:
         return self.by_use_case.get(use_case, self.default_recall)
+
+    def max_recall(self) -> float:
+        """For calls whose use case the pack doesn't know: the most cautious screen."""
+        return max([self.default_recall, *self.by_use_case.values()])
 
 
 class QASampling(BaseModel):
@@ -81,6 +87,9 @@ class PolicyPack(BaseModel):
 
     version: str = Field(min_length=1)
     lexicons: str | None = None  # path relative to the pack file
+    # Use cases this pack knows. Adding one is a YAML edit; a call with an undeclared use case
+    # is still audited, but use-case-specific rules on it are 'unverifiable'.
+    use_cases: frozenset[str] = Field(default_factory=lambda: frozenset(DEFAULT_USE_CASES))
     tier2_screening: ScreeningConfig = Field(default_factory=ScreeningConfig)
     qa_sampling: QASampling = Field(default_factory=QASampling)
     rules: list[Rule] = Field(min_length=1)
@@ -93,6 +102,14 @@ class PolicyPack(BaseModel):
         dupes = sorted({i for i in ids if ids.count(i) > 1})
         if dupes:
             raise ValueError(f"duplicate rule ids: {dupes}")
+        # a typo in a use-case name must fail loudly, not silently never match
+        used = set(self.tier2_screening.by_use_case)
+        for r in self.rules:
+            used |= set(r.applies_to.use_case)
+        unknown = sorted(used - set(self.use_cases))
+        if unknown:
+            declared = sorted(self.use_cases)
+            raise ValueError(f"use case(s) {unknown} not declared in use_cases: {declared}")
         return self
 
     @property
